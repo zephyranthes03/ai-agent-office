@@ -3,7 +3,9 @@
 // a bench, how long a scheduled thread rests after a run, whose name tags show, when a needs-you
 // marker grows stronger and whether a colleague waiting for the owner stands in a warm light. A value
 // out of range keeps the one in use; the species cast always follows the event (an older daemon sends
-// none: the defaults).
+// none: the defaults). The settings dialog (settings-panel.ts) reads the ones the owner can change
+// from the screen with `ownerSettings`.
+import type { NotificationSound, SettingsPatch, UiLanguage } from "@agent-office/core";
 import type { Settings } from "./client.ts";
 import type { LabelsShow, NeedsMarker } from "./format.ts";
 import { DEFAULT_CAST } from "./model.ts";
@@ -27,4 +29,42 @@ export function withSettings(current: SceneChoices, settings: Settings): SceneCh
   if (marker !== undefined) next.needsMarker = { strongerAfterMin: minutes(marker.stronger_after_min, current.needsMarker.strongerAfterMin), strongestAfterMin: minutes(marker.strongest_after_min, current.needsMarker.strongestAfterMin) };
   if (typeof settings.needs_you_glow === "boolean") next.needsYouGlow = settings.needs_you_glow;
   return next;
+}
+
+/** The settings the owner changes from the screen, named as PATCH /v1/settings names them. */
+export type OwnerSettings = Required<SettingsPatch>;
+export type OwnerKey = keyof OwnerSettings;
+/** In the order the settings dialog shows them. */
+export const OWNER_KEYS: readonly OwnerKey[] = ["language", "cast", "labels_show", "needs_you_glow", "notification_sound", "notifications_ready", "wander_after_s", "away_after_min"];
+/** What the daemon uses for a setting config.json leaves out (packages/daemon/src/config.ts). */
+export const OWNER_DEFAULTS: Readonly<OwnerSettings> = { language: "auto", cast: "per-session", labels_show: "needs-you", needs_you_glow: true, notification_sound: "chime", notifications_ready: false, wander_after_s: 300, away_after_min: 30 };
+/** The values each choice may take (the daemon refuses any other). */
+export const OWNER_CHOICES = {
+  language: ["auto", "ko", "en"] as readonly UiLanguage[],
+  cast: ["per-session", "per-project", "per-agent"] as readonly Cast["cast"][],
+  labels_show: SHOWS,
+  notification_sound: ["chime", "animal", "off"] as readonly NotificationSound[],
+};
+/** The largest whole number each timer takes (seconds to wander, minutes to go home). */
+export const OWNER_TIMER_MAX = { wander_after_s: 3600, away_after_min: 1440 } as const;
+
+const oneOf = <T extends string>(allowed: readonly T[], value: unknown): value is T => allowed.includes(value as T);
+const timer = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+/**
+ * The owner's settings in a `settings` event, only those the daemon sent with a value it could have:
+ * an older daemon leaves `away_after_min`, `notifications_ready` and others out, and the dialog shows
+ * their defaults without letting them be changed.
+ */
+export function ownerSettings(settings: Settings): Partial<OwnerSettings> {
+  const sent: Partial<OwnerSettings> = {};
+  if (oneOf(OWNER_CHOICES.language, settings.language)) sent.language = settings.language;
+  if (oneOf(OWNER_CHOICES.cast, settings.cast)) sent.cast = settings.cast;
+  if (oneOf(OWNER_CHOICES.labels_show, settings.labels?.show)) sent.labels_show = settings.labels.show;
+  if (typeof settings.needs_you_glow === "boolean") sent.needs_you_glow = settings.needs_you_glow;
+  if (oneOf(OWNER_CHOICES.notification_sound, settings.notification_sound)) sent.notification_sound = settings.notification_sound;
+  if (typeof settings.notifications_ready === "boolean") sent.notifications_ready = settings.notifications_ready;
+  if (timer(settings.wander_after_s)) sent.wander_after_s = settings.wander_after_s;
+  if (timer(settings.away_after_min)) sent.away_after_min = settings.away_after_min;
+  return sent;
 }

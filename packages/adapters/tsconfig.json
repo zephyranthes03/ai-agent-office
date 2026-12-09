@@ -4,5 +4,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["*.ts", "claude-code/**/*", "codex/**/*"]
+  "include": ["*.ts", "claude-code/**/*", "codex/**/*", "opencode/**/*", "pi/**/*", "hermes/**/*", "openclaw/**/*"]
 }

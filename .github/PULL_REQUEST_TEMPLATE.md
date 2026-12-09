@@ -1,6 +1,6 @@
 ## Pack
 
-<!-- Character or room pack, its id and a one-line description. Code changes are not accepted (see CONTRIBUTING.md). -->
+<!-- Character or room pack, its id and a one-line description. Please open an issue first to discuss bugs or features before sending code changes (see CONTRIBUTING.md). -->
 
 ## Checklist
 

@@ -37,6 +37,10 @@ export type ServiceDeps = {
 type Process = { pid: number; startedAt: string };
 type Instance = Process & { supervisor: Process | null };
 type Observed = { reading: ServiceReading; instance: Instance | null };
+type IdentitySnapshot = {
+  processes?: ReturnType<ProcessControl["list"]>;
+  jobs?: ReturnType<ServiceHost["launchdJobs"]>;
+};
 
 const tokenOf = (instance: Instance | null): string | null => (instance === null ? null : instanceOf(instance.pid, instance.startedAt));
 
@@ -54,12 +58,13 @@ export class ServiceControls {
   }
 
   /** The process a running service reading points to, checked against launchd or the port it serves; null when it cannot be told. */
-  private identify(spec: ServiceEntry, reading: Extract<ServiceReading, { state: "running" }>): Instance | null {
-    const table = this.deps.processes.list();
+  private identify(spec: ServiceEntry, reading: Extract<ServiceReading, { state: "running" }>, snapshot: IdentitySnapshot = {}): Instance | null {
+    const table = snapshot.processes ??= this.deps.processes.list();
     let pid = reading.pid;
     let supervisor: Process | null = null;
     if (spec.identify.by === "launchd") {
-      const job = this.deps.host.launchdJobs().get(spec.identify.label);
+      const jobs = snapshot.jobs ??= this.deps.host.launchdJobs();
+      const job = jobs.get(spec.identify.label);
       if (job === undefined || job === null || pid === null) return null;
       if (pid !== job) {
         const top = table.get(job);
@@ -76,13 +81,17 @@ export class ServiceControls {
     return process === undefined || !spec.process_names.includes(executableName(process.command)) ? null : { pid: process.pid, startedAt: process.startedAt, supervisor };
   }
 
+  private async status(spec: ServiceEntry, args: readonly string[]): Promise<ServiceReading> {
+    const path = this.deps.host.locate(spec.command);
+    if (path === null) return { state: "unknown", problem: "service_not_installed" };
+    const result = await this.deps.host.run(path, args, STATUS_TIMEOUT_MS);
+    if (result.outcome !== "exited") return { state: "unknown", problem: "status_unreadable" };
+    return readServiceStatus(spec.status.format, result.code, result.stdout, result.stderr);
+  }
+
   /** Runs a status command of the service now and identifies its process. */
   private async observe(spec: ServiceEntry, args: readonly string[] = spec.status.args): Promise<Observed> {
-    const path = this.deps.host.locate(spec.command);
-    if (path === null) return { reading: { state: "unknown", problem: "service_not_installed" }, instance: null };
-    const result = await this.deps.host.run(path, args, STATUS_TIMEOUT_MS);
-    if (result.outcome !== "exited") return { reading: { state: "unknown", problem: "status_unreadable" }, instance: null };
-    const reading = readServiceStatus(spec.status.format, result.code, result.stdout, result.stderr);
+    const reading = await this.status(spec, args);
     return { reading, instance: reading.state === "running" ? this.identify(spec, reading) : null };
   }
 
@@ -116,14 +125,22 @@ export class ServiceControls {
 
   /** Reads every service's status again, leaving alone one with a request under way. */
   async refresh(): Promise<void> {
-    if (this.refreshing || !this.deps.host.supported) return;
+    if (this.refreshing || this.deps.ledger.closed || !this.deps.host.supported) return;
     this.refreshing = true;
     try {
+      const readings: { spec: ServiceEntry; reading: ServiceReading; previous: Observed | undefined }[] = [];
       for (const spec of this.deps.entries) {
         if (this.deps.ledger.busy.has(SERVICE_PREFIX + spec.agent)) continue;
-        const observed = await this.observe(spec);
+        const previous = this.known.get(spec.agent);
+        const reading = await this.status(spec, spec.status.args);
         if (this.deps.ledger.closed) return;
-        this.known.set(spec.agent, observed);
+        readings.push({ spec, reading, previous });
+      }
+      const snapshot: IdentitySnapshot = {};
+      for (const { spec, reading, previous } of readings) {
+        // An action may have started or published a newer observation while status commands ran.
+        if (this.deps.ledger.busy.has(SERVICE_PREFIX + spec.agent) || this.known.get(spec.agent) !== previous) continue;
+        this.known.set(spec.agent, { reading, instance: reading.state === "running" ? this.identify(spec, reading, snapshot) : null });
       }
       this.deps.publish();
     } catch (error) {

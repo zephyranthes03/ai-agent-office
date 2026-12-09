@@ -6,9 +6,10 @@
 // use the app), the tables are there but empty, the file could not be read (an error code), or the
 // schema is not the one this reader knows (the first column it misses). Nothing falls back to an
 // older database: an error with the current one is reported, not hidden.
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { sqliteFileStatus } from "./codex-threads.ts";
 
 /** The app's database under `CODEX_HOME` (the older `codex-dev.db` beside it stopped moving on 2026-10-29 and is not read). */
 export const CODEX_AUTOMATIONS_DB = join("sqlite", "codex.db");
@@ -62,10 +63,16 @@ function missingColumn(db: DatabaseSync, table: string, columns: readonly string
 export function readCodexAutomations(codexHome: string): AutomationsRead {
   const file = join(codexHome, CODEX_AUTOMATIONS_DB);
   const none = { automations: [] as Automation[], runs: [] as AutomationRun[] };
-  if (!existsSync(file)) return { outcome: "absent", code: null, ...none };
   let db: DatabaseSync | null = null;
   try {
+    const dir = lstatSync(join(codexHome, "sqlite"), { throwIfNoEntry: false });
+    if (dir === undefined) return { outcome: "absent", code: null, ...none };
+    if (!dir.isDirectory() || dir.isSymbolicLink()) return { outcome: "unsupported", code: "not_regular_file", ...none };
+    const status = sqliteFileStatus(file);
+    if (status === "absent") return { outcome: "absent", code: null, ...none };
+    if (status === "not_regular_file") return { outcome: "unsupported", code: status, ...none };
     db = new DatabaseSync(file, { readOnly: true });
+    db.exec("PRAGMA query_only = ON; PRAGMA busy_timeout = 100;");
     const missing = missingColumn(db, "automations", AUTOMATION_COLUMNS) ?? missingColumn(db, "automation_runs", RUN_COLUMNS);
     if (missing !== null) return { outcome: "unsupported", code: missing, ...none };
     const automations: Automation[] = [];

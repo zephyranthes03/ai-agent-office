@@ -168,6 +168,15 @@ export async function createWorkstations(): Promise<Workstations> {
   ]);
   const [backImage, officeImage, propImage] = await Promise.all([loadImage(`./assets-workstation/${back.image}`), loadImage(`./${COZY}/${office.image}`), loadImage(`./assets-interaction/${props.image}`)]);
   const art: StationArt = { laptop: atlas.frames.laptop, office, note: props.frames.notepad };
+  // roomAt reuses the desk seats while an actor moves or the room expands.
+  const placements = new WeakMap<Point, { x: number; y: number; height: number; species: Species | undefined; value: Station }>();
+  function station(seat: Point, height: number, direction: number, tool: Tool = "laptop", species?: Species): Station {
+    const last = placements.get(seat);
+    if (last && last.x === seat.x && last.y === seat.y && last.height === height && last.value.direction === direction && last.value.tool === tool && last.species === species) return last.value;
+    const value = placeStation(art, seat, height, direction, tool, species);
+    placements.set(seat, { x: seat.x, y: seat.y, height, species, value });
+    return value;
+  }
 
   const polygon = (points: readonly Point[]) => {
     const path = new Path2D();
@@ -176,29 +185,53 @@ export async function createWorkstations(): Promise<Workstations> {
     return path;
   };
 
-  function drawStand(ctx: CanvasRenderingContext2D, stand: LaptopStand): void {
+  const masks = new WeakMap<LaptopStand, { lid: Path2D; keyboard: Path2D; shadow: Path2D }>();
+  function laptopMasks({ stand, sprite, direction }: Station & { tool: "laptop" }) {
+    const cached = masks.get(stand);
+    if (cached) return cached;
+    const lid = polygon(stand.lidMask);
+    const keyboard = new Path2D();
+    keyboard.rect(Math.min(sprite.x, sprite.x + sprite.width * direction), sprite.y, sprite.width, sprite.height);
+    keyboard.addPath(lid);
+    const shadow = polygon(stand.ground.map(p => ({ x: p.x, y: p.y + 2 * stand.scale })));
+    const paths = { lid, keyboard, shadow };
+    masks.set(stand, paths);
+    return paths;
+  }
+
+  const railPairs = [[0, 1], [3, 2]] as const;
+  function drawStand(ctx: CanvasRenderingContext2D, stand: LaptopStand, shadow: Path2D): void {
     const { ground, top, scale } = stand;
-    const stroke = (points: Point[], color: string, width: number) => {
-      ctx.beginPath();
-      points.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+    const stroke = (color: string, width: number) => {
       ctx.strokeStyle = color;ctx.lineWidth = width * scale;
       ctx.lineCap = "round";ctx.lineJoin = "round";ctx.stroke();
     };
+    const line = (x: number, y: number, endX: number, endY: number, color: string, width: number) => {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(endX, endY);
+      stroke(color, width);
+    };
     ctx.fillStyle = "rgba(60,67,60,.1)";
-    ctx.fill(polygon(ground.map(p => ({ x: p.x, y: p.y + 2 * scale }))));
-    for (const [front, back] of [[0, 1], [3, 2]] as const) {
+    ctx.fill(shadow);
+    for (const [front, back] of railPairs) {
       const foot = ground[front]!, heel = ground[back]!, low = top[front]!, high = top[back]!;
-      stroke([foot, heel, high, low], "#747d75", 3.5);
-      stroke([low, high], "#b7bdb4", 4.5);
-      stroke([low, { x: low.x, y: low.y - 3 * scale }], "#5d6860", 3);
-      stroke([{ x: foot.x - 2 * scale, y: foot.y + scale }, { x: foot.x + 2 * scale, y: foot.y + scale }], "#677167", 2.5);
+      ctx.beginPath();
+      ctx.moveTo(foot.x, foot.y);
+      ctx.lineTo(heel.x, heel.y);
+      ctx.lineTo(high.x, high.y);
+      ctx.lineTo(low.x, low.y);
+      stroke("#747d75", 3.5);
+      line(low.x, low.y, high.x, high.y, "#b7bdb4", 4.5);
+      line(low.x, low.y, low.x, low.y - 3 * scale, "#5d6860", 3);
+      line(foot.x - 2 * scale, foot.y + scale, foot.x + 2 * scale, foot.y + scale, "#677167", 2.5);
     }
-    stroke([ground[1]!, ground[2]!], "#959f92", 2.5);
+    line(ground[1]!.x, ground[1]!.y, ground[2]!.x, ground[2]!.y, "#959f92", 2.5);
   }
 
   function drawLaptop(ctx: CanvasRenderingContext2D, s: Station & { tool: "laptop" }, lidOnly: boolean): void {
     const { stand, sprite, direction } = s, r = back.rect;
-    const lid = polygon(stand.lidMask);
+    const { lid, keyboard } = laptopMasks(s);
     const paint = () => {
       ctx.save();ctx.translate(sprite.x, sprite.y);ctx.scale(direction, 1);
       ctx.drawImage(backImage, r.x, r.y, r.width, r.height, 0, 0, sprite.width, sprite.height);
@@ -207,10 +240,7 @@ export async function createWorkstations(): Promise<Workstations> {
     if (!lidOnly) {
       // Split the existing artwork into the inclined keyboard and the upright
       // lid. Both passes use the same split, so no flat duplicate is left behind.
-      const outside = new Path2D();
-      outside.rect(Math.min(sprite.x, sprite.x + sprite.width * direction), sprite.y, sprite.width, sprite.height);
-      outside.addPath(lid);
-      ctx.save();ctx.transform(...stand.keyboard);ctx.clip(outside, "evenodd");paint();ctx.restore();
+      ctx.save();ctx.transform(...stand.keyboard);ctx.clip(keyboard, "evenodd");paint();ctx.restore();
     }
     ctx.save();ctx.translate(0, -stand.rearLift);ctx.clip(lid);paint();ctx.restore();
   }
@@ -228,7 +258,7 @@ export async function createWorkstations(): Promise<Workstations> {
       ctx.restore();
       return;
     }
-    ctx.save();ctx.globalAlpha = alpha;drawStand(ctx, s.stand);ctx.restore();
+    ctx.save();ctx.globalAlpha = alpha;drawStand(ctx, s.stand, laptopMasks(s).shadow);ctx.restore();
     const nr = art.note.rect;
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -264,5 +294,5 @@ export async function createWorkstations(): Promise<Workstations> {
     ctx.restore();
   }
 
-  return { station: (seat, height, direction, tool, species) => placeStation(art, seat, height, direction, tool, species), drawDesk, drawChair, drawTool, drawLid };
+  return { station, drawDesk, drawChair, drawTool, drawLid };
 }

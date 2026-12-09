@@ -125,7 +125,7 @@ function createWindow(): BrowserWindow {
     minWidth: 360,
     minHeight: 480,
     show: false,
-    title: "agent office",
+    title: "AI Agent Office",
     backgroundColor: "#f3efe4",
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: false },
   });
@@ -254,7 +254,7 @@ function refreshTray(): void {
   if (tray === null) return;
   const words = t().desktop;
   if (process.platform === "darwin") tray.setTitle(needsYou > 0 ? String(needsYou) : "");
-  tray.setToolTip(needsYou > 0 ? words.trayNeedsYou(needsYou) : "agent office");
+  tray.setToolTip(needsYou > 0 ? words.trayNeedsYou(needsYou) : "AI Agent Office");
   const until = mutedUntil !== null && Number.isFinite(mutedUntil) ? new Date(mutedUntil).toLocaleTimeString(t().locale, { hour: "2-digit", minute: "2-digit" }) : null;
   const items: MenuItemConstructorOptions[] = [
     { label: words.open, click: () => reveal(null) },
@@ -374,7 +374,7 @@ async function run(): Promise<void> {
       console.warn("agent-office: daemon connection lost", error);
       if (!warned && window === null) {
         warned = true;
-        dialog.showErrorBox("agent office", t().desktop.daemonUnreachable(error instanceof Error ? error.message : String(error)));
+        dialog.showErrorBox("AI Agent Office", t().desktop.daemonUnreachable(error instanceof Error ? error.message : String(error)));
       }
     }
     if (quitting) return;
@@ -424,7 +424,7 @@ else {
     icon.setTemplateImage(true);
     tray = new Tray(icon);
     refreshTray();
-    if (viewerProblem !== null) dialog.showErrorBox("agent office", `--viewer ${viewerArg}: ${viewerProblem}\n${t().desktop.withoutViewer}`);
+    if (viewerProblem !== null) dialog.showErrorBox("AI Agent Office", `--viewer ${viewerArg}: ${viewerProblem}\n${t().desktop.withoutViewer}`);
     void run();
     setInterval(() => void refreshDevices().catch((error: unknown) => console.warn("agent-office: devices", error)), 60_000).unref();
   });

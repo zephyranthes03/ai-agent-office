@@ -18,6 +18,7 @@ const SOUNDS = join(dirname(createRequire(import.meta.url).resolve("@agent-offic
 const PLAYER = fileURLToPath(new URL("../assets/player/player.html", import.meta.url));
 /** Notifications within this long of a sound make no sound of their own. */
 const QUIET_AFTER_MS = 2000;
+const IDLE_CLOSE_MS = 30_000;
 
 /** What plays: the species' cry when the owner chose cries and the app has it, else the chime (`has` says which files the app has). */
 export function soundFor(choice: SoundChoice, species: string | null, has: (name: string) => boolean): Sound {
@@ -29,6 +30,9 @@ export function soundFor(choice: SoundChoice, species: string | null, has: (name
 export const hasSound = (name: string): boolean => existsSync(join(SOUNDS, `${name}.wav`));
 
 let player: BrowserWindow | null = null;
+let ready: Promise<BrowserWindow> | null = null;
+let idleTimer: NodeJS.Timeout | undefined;
+let inFlight = 0;
 let lastAt = Number.NEGATIVE_INFINITY;
 
 /** Whether a notification now may make a sound (none was made in the last two seconds); counts this one. */
@@ -38,13 +42,56 @@ export function soundDue(now: number): boolean {
   return true;
 }
 
-/** Plays one of the sound files in the app's hidden player window (made on first use). */
-export async function play(file: string): Promise<void> {
-  if (player === null || player.isDestroyed()) {
-    player = new BrowserWindow({ show: false, width: 1, height: 1, skipTaskbar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, autoplayPolicy: "no-user-gesture-required", backgroundThrottling: false } });
-    player.webContents.on("will-navigate", (event) => event.preventDefault());
-    player.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    await player.loadFile(PLAYER);
+async function loadPlayer(): Promise<BrowserWindow> {
+  const win = new BrowserWindow({ show: false, width: 1, height: 1, skipTaskbar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, autoplayPolicy: "no-user-gesture-required", backgroundThrottling: false } });
+  player = win;
+  inFlight = 0;
+  win.once("closed", () => {
+    if (player !== win) return;
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+    player = null;
+    ready = null;
+  });
+  try {
+    win.webContents.once("render-process-gone", () => {
+      if (!win.isDestroyed()) win.destroy();
+    });
+    win.webContents.on("will-navigate", (event) => event.preventDefault());
+    win.webContents.on("will-redirect", (event) => event.preventDefault());
+    win.webContents.on("will-attach-webview", (event) => event.preventDefault());
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    await win.loadFile(PLAYER);
+    return win;
+  } catch (error) {
+    if (player === win) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+      player = null;
+      ready = null;
+    }
+    if (!win.isDestroyed()) win.destroy();
+    throw error;
   }
-  await player.webContents.executeJavaScript(`new Audio(${JSON.stringify(pathToFileURL(join(SOUNDS, `${file}.wav`)).href)}).play()`);
+}
+
+/** Plays a bundled sound, keeping the hidden player around briefly for the next notification. */
+export async function play(file: string, idleMs = IDLE_CLOSE_MS): Promise<void> {
+  if (!/^[a-z0-9-]+$/.test(file)) throw new Error("Invalid sound name");
+  if (player === null || player.isDestroyed() || ready === null) ready = loadPlayer();
+  const win = await ready;
+  if (win.isDestroyed()) throw new Error("Audio player closed");
+  inFlight++;
+  clearTimeout(idleTimer);
+  idleTimer = undefined;
+  try {
+    const url = pathToFileURL(join(SOUNDS, `${file}.wav`));
+    await win.webContents.executeJavaScript(`new Audio(${JSON.stringify(url.href)}).play()`);
+  } finally {
+    // A crashed renderer's pending calls can settle after a replacement starts playing.
+    if (player === win) {
+      inFlight--;
+      if (inFlight === 0 && !win.isDestroyed()) idleTimer = setTimeout(() => win.destroy(), idleMs).unref();
+    }
+  }
 }

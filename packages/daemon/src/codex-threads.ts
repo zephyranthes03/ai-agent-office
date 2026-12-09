@@ -7,7 +7,7 @@
 // worker or reviewer, a child session here) has a nickname instead (`threads.agent_nickname`), the
 // name Codex shows for it. Only `id`, `name`, `title` and `agent_nickname` of the asked threads are
 // read; a database or schema that does not fit gives nothing and is logged.
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -19,6 +19,18 @@ export type CodexThreads = { titles: Map<string, string>; listed: Set<string> | 
 
 const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
 
+/** SQLite may open these companions itself, even for a read-only connection. */
+export function sqliteFileStatus(file: string): "regular" | "absent" | "not_regular_file" {
+  const info = lstatSync(file, { throwIfNoEntry: false });
+  if (info === undefined) return "absent";
+  if (!info.isFile() || info.isSymbolicLink()) return "not_regular_file";
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    const companion = lstatSync(file + suffix, { throwIfNoEntry: false });
+    if (companion && (!companion.isFile() || companion.isSymbolicLink())) return "not_regular_file";
+  }
+  return "regular";
+}
+
 /**
  * `threads`: the top-level sessions to ask about (their ids are thread ids). `children`: subagent
  * thread ids → the child session they are here; their nickname becomes that session's title.
@@ -29,10 +41,16 @@ export function codexThreads(codexHome: string, threads: readonly string[], log:
   const file = join(codexHome, STATE_DB);
   const asked = [...threads, ...children.keys()];
   if (asked.length === 0) return { titles, listed };
-  if (!existsSync(file)) return { titles, listed: null };
   let db: DatabaseSync | null = null;
   try {
+    const status = sqliteFileStatus(file);
+    if (status === "absent") return { titles, listed: null };
+    if (status === "not_regular_file") {
+      log("codex_threads_unreadable not_regular_file");
+      return { titles: new Map(), listed: null };
+    }
     db = new DatabaseSync(file, { readOnly: true });
+    db.exec("PRAGMA query_only = ON; PRAGMA busy_timeout = 100;");
     const query = db.prepare(`SELECT id, name, title, agent_nickname FROM threads WHERE id IN (${asked.map(() => "?").join(",")})`);
     for (const row of query.all(...asked) as { id: unknown; name: unknown; title: unknown; agent_nickname: unknown }[]) {
       if (typeof row.id !== "string") continue;

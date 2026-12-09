@@ -708,7 +708,7 @@
             "en"
           ],
           "default": "auto",
-          "description": "The language every screen speaks. auto: each device's own languages (Korean when it prefers Korean, else English). A device can still choose its own in the language menu of the top bar; the tray menu and notifications follow this setting only. Applied when the daemon starts."
+          "description": "The language every screen speaks. auto: each device's own languages (Korean when it prefers Korean, else English). A device can still choose its own in the language menu of the top bar; the tray menu and notifications follow this setting only. Applied at daemon startup and live when saved through Settings (PATCH /v1/settings)."
         }
       }
     }

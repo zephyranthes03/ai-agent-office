@@ -19,7 +19,9 @@ Everything named here exists in the source as of this writing. Where something i
 
 ## 2. Changing things without touching code
 
-Most of what people want first is a setting. The daemon reads `~/.agent-office/config.json` when it starts (restart it after editing); the full list with defaults is [../schemas/config.schema.json](../schemas/config.schema.json). If the file is not valid JSON or does not match the schema, the daemon uses **all** defaults and reports the problem, so check its log after a change.
+The language selector in the top bar takes effect immediately for that device. The **Settings** button at the end of the top bar opens a dialog for the office language, cast, name tags (`labels.show`), needs-you glow, notification sound, finished-turn notifications (`notifications.ready`), wander delay and away timeout (`states.away_after_min`). Saving sends only the changed values to the daemon's local settings API, which writes them to `config.json` without a restart, and every open screen follows at once. The dialog says a change is saved only after the daemon confirms it, and keeps your edits if it could not save them. The read-only viewer on a phone or tablet does not offer it. See the [local API](events.md).
+
+For advanced options or to set these preferences by hand, edit `~/.agent-office/config.json` and restart the daemon to load your changes. In a version 1 configuration, an invalid field falls back to its default and valid settings still apply. If the file cannot be read or parsed as JSON, the daemon uses all defaults. Check the daemon log for the validation error. See the [configuration schema](../schemas/config.schema.json) for the fields and defaults.
 
 | Setting | What it changes |
 | --- | --- |
@@ -107,10 +109,10 @@ There is no tool that measures anchors for you: pivots, joints, seat points and 
 
 and per species `joints`: where the head, arms and legs attach to the torso.
 
-The species come from two places in the art folder, both read in `createRigs` (`packages/ui/src/rig.ts`):
+The `createRigs` function in `packages/ui/src/rig.ts` calls `loadRigAssets` in `packages/ui/src/rig-assets.ts` to read two sets of species art.
 
-- `otter`, `cat` and `bird` (`FIRST` in `rig.ts`): `assets-rig/atlas.json` (parts and joints), `assets-rig/expression-atlas.json` (a blink head and a front head), `assets-rig/front-body-atlas.json` (the body seen from the front, mid-turn) and clothing masks listed in `assets-identity/manifest.json`.
-- every other species (`CAST` in `rig.ts`): a folder `assets-cast/<species>/` with `parts.json` (its picture, its clothing mask and the frames of the six parts plus `blink`, `front` and `frontBody`), and the species' entry in `assets-cast/rig-profile.json` (pivots, widths, `seatSupport`, joints, `frontHeight`, `frontHeadWidth`, `coloredParts`).
+- `otter`, `cat` and `bird` (`FIRST` in `rig-assets.ts`): `assets-rig/atlas.json` (parts and joints), `assets-rig/expression-atlas.json` (a blink head and a front head), `assets-rig/front-body-atlas.json` (the body seen from the front, mid-turn) and clothing masks listed in `assets-identity/manifest.json`.
+- every other species (`CAST` in `rig-assets.ts`): a folder `assets-cast/<species>/` with `parts.json` (its picture, its clothing mask and the frames of the six parts plus `blink`, `front` and `frontBody`), and the species' entry in `assets-cast/rig-profile.json` (pivots, widths, `seatSupport`, joints, `frontHeight`, `frontHeadWidth`, `coloredParts`).
 
 **Shared by every species:**
 
@@ -131,13 +133,13 @@ The species come from two places in the art folder, both read in `createRigs` (`
 | `i18n/ko.ts`, `i18n/en.ts`: `format.species` | The species' name on screen. |
 | `packages/ui/static/sounds/<species>.wav` | Its cry for `notifications.sound: animal`; without it the chime plays (see that folder's README for the format). |
 
-**Not caught by the compiler.** `rig.ts`, `routines.ts` and `material.ts` also contain checks on particular species names with values fitted to the maintainers' drawings (`clothingWeight` throws for a species it does not know). Search those files for your species' name, or the one you replace, and read each case.
+**Not caught by the compiler.** The rig modules (`rig-assets.ts`, `rig-shapes.ts`, `rig-pose.ts`, `rig-hands.ts` and `rig-draw.ts`), along with `routines.ts` and `material.ts`, contain checks on particular species names with values fitted to the maintainers' drawings (`clothingWeight` throws for a species it does not know). Search those files for your species' name, or the one you replace, and read each case.
 
 ### Recipe: new drawings for an existing species
 
 1. Draw the six parts (and, for `otter`/`cat`/`bird`, the blink and front heads and the front body; for the others the `blink`, `front` and `frontBody` frames) and a clothing mask the same size as the picture.
 2. Write its frames, pivots, widths, joints and `seatSupport` into the files above.
-3. Check the per-species values in `FAR_LIMBS`, `CUSHION_FEET`, `NECKS`, `clothingWeight` and the species checks in `rig.ts` against your drawing; they were fitted to the old one.
+3. Check the per-species values in `FAR_LIMBS`, `CUSHION_FEET`, `NECKS`, `clothingWeight` and the species checks in the rig modules listed above against your new drawing.
 4. Build and look (section 7).
 
 ### Recipe: a new species

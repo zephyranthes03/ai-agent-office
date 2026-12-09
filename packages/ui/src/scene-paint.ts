@@ -22,6 +22,11 @@ export function createScenePainter(ctx: CanvasRenderingContext2D, state: { art: 
   // A colleague in the warm light is drawn here first, so its rim follows the whole outline; made
   // when the first one needs it.
   let glow: { layer: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
+  const amber = ctx.createRadialGradient(0, 0, 0.12, 0, 0, 1);
+  amber.addColorStop(0, "rgba(246, 185, 61, 0.54)");
+  amber.addColorStop(0.48, "rgba(246, 185, 61, 0.35)");
+  amber.addColorStop(0.8, "rgba(246, 185, 61, 0.14)");
+  amber.addColorStop(1, "rgba(246, 185, 61, 0)");
   /**
    * A room's plate (walls and floor) from its picture: the rear wall, corner curves and front wall at
    * the picture's own scale, the straight band between as staggered plank tiles, the side walls `wall`
@@ -309,12 +314,7 @@ export function createScenePainter(ctx: CanvasRenderingContext2D, state: { art: 
     ctx.globalAlpha *= alpha;
     ctx.translate(drawn.visualX, drawn.visualY - h * 0.68);
     ctx.scale(h * 0.7, h * 0.66);
-    const light = ctx.createRadialGradient(0, 0, 0.12, 0, 0, 1);
-    light.addColorStop(0, "rgba(246, 185, 61, 0.54)");
-    light.addColorStop(0.48, "rgba(246, 185, 61, 0.35)");
-    light.addColorStop(0.8, "rgba(246, 185, 61, 0.14)");
-    light.addColorStop(1, "rgba(246, 185, 61, 0)");
-    ctx.fillStyle = light;
+    ctx.fillStyle = amber;
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
     ctx.save();

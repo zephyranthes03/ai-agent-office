@@ -2,9 +2,10 @@
 // computes recurring next times and jitter in memory. lastRunAt also advances when a
 // watcher skips a slot, so neither it nor the scheduled time proves an agent ran.
 import { createHash } from "node:crypto";
-import { lstatSync, opendirSync } from "node:fs";
-import { join } from "node:path";
-import { readScheduleJson } from "./local-schedules.ts";
+import { accessSync, constants, lstatSync, opendirSync } from "node:fs";
+import type { Stats } from "node:fs";
+import { join, resolve } from "node:path";
+import { readScheduleJson } from "./local-schedule-files.ts";
 import type { Automation, AutomationRun, AutomationsRead } from "./schedule-source.ts";
 
 const MODES = ["claude-code-sessions", "local-agent-mode-sessions"] as const;
@@ -47,16 +48,21 @@ function entries(root: string, relative: string): { name: string; directory: boo
   return result.sort((a, b) => a.name.localeCompare(b.name, "en"));
 }
 
+function epochIso(value: unknown): string | null {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
 function iso(value: unknown, field: string, numeric = false): string | null {
   if (value === undefined) return null;
-  if (numeric ? typeof value !== "number" || !Number.isSafeInteger(value) : typeof value !== "string") return invalid(`claude.${field}`);
-  if (!numeric) {
-    const parts = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(value as string);
-    if (!parts || Number(parts[2]) > 23 || Number(parts[3]) > 59 || Number(parts[4]) > 59) return invalid(`claude.${field}`);
-    const day = new Date(`${parts[1]}T00:00:00Z`);
-    if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== parts[1]) return invalid(`claude.${field}`);
-  }
-  const date = new Date(value as string | number);
+  if (numeric) return epochIso(value) ?? invalid(`claude.${field}`);
+  if (typeof value !== "string") return invalid(`claude.${field}`);
+  const parts = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!parts || Number(parts[2]) > 23 || Number(parts[3]) > 59 || Number(parts[4]) > 59) return invalid(`claude.${field}`);
+  const day = new Date(`${parts[1]}T00:00:00Z`);
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== parts[1]) return invalid(`claude.${field}`);
+  const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return invalid(`claude.${field}`);
   return date.toISOString();
 }
@@ -93,11 +99,61 @@ function displayRule(value: string): string {
   return value;
 }
 
-function read(root: string, file: string, maxBytes?: number): unknown | undefined {
-  const result = readScheduleJson(root, file, maxBytes);
+function read(root: string, file: string, maxBytes?: number, onRead?: (stat: Stats) => void): unknown | undefined {
+  const result = readScheduleJson(root, file, maxBytes, onRead);
   if (result.outcome === "absent") return undefined;
   if (result.outcome !== "ok") throw new ReadProblem(result.outcome, result.code ?? "claude.read_failed");
   return result.value;
+}
+
+type SessionMetadata = { scheduledTaskId: string; cliSessionId: string; sessionId: string; createdAt: string };
+type SessionFile = Pick<Stats, "size" | "mtimeMs" | "ino"> & { metadata: SessionMetadata | null };
+let sessionFiles = new Map<string, SessionFile>();
+
+function sessionMetadata(row: Record<string, unknown>, name: string, ids: ReadonlyMap<string, string>): SessionMetadata | null | undefined {
+  if (row.scheduledTaskId === undefined) return null;
+  if (typeof row.scheduledTaskId !== "string") return invalid("claude.session_task_id");
+  if (row.cliSessionId === undefined) return null;
+  // Malformed run details only affect the roster if its manifest names this task.
+  // Leave those unrelated files uncached so a changed manifest can surface the error.
+  if (typeof row.cliSessionId !== "string" || !CLI_ID.test(row.cliSessionId) || typeof row.sessionId !== "string" || `${row.sessionId}.json` !== name) {
+    return ids.has(row.scheduledTaskId) ? invalid("claude.session_id") : undefined;
+  }
+  const createdAt = epochIso(row.createdAt);
+  if (createdAt === null) return ids.has(row.scheduledTaskId) ? invalid("claude.session_createdAt") : undefined;
+  return { scheduledTaskId: row.scheduledTaskId, cliSessionId: row.cliSessionId, sessionId: row.sessionId, createdAt };
+}
+
+function readSession(root: string, directory: string, name: string, ids: ReadonlyMap<string, string>, visited: Map<string, SessionFile>): SessionMetadata | null {
+  const file = join(directory, name);
+  const path = resolve(root, file);
+  const cached = sessionFiles.get(path);
+  if (cached) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat?.isFile() && stat.ino === cached.ino && stat.size === cached.size && stat.mtimeMs === cached.mtimeMs) {
+      try {
+        accessSync(path, constants.R_OK); // A permission change need not change mtime.
+        visited.set(path, cached);
+        return cached.metadata;
+      } catch (error) {
+        // A file removed during the check follows the ordinary read's absent path.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+  }
+
+  // Use the identity of the opened file, even when the provider replaces its path during a read.
+  let opened: Stats | undefined;
+  const row = read(root, file, 256 * 1024, (stat) => { opened = stat; });
+  if (row === undefined) return null;
+  if (!record(row)) return invalid("claude.session_shape");
+  const metadata = sessionMetadata(row, name, ids);
+  if (metadata === undefined) return null;
+  if (opened) {
+    const { size, mtimeMs, ino } = opened;
+    visited.set(path, { size, mtimeMs, ino, metadata });
+  }
+  return metadata;
 }
 
 export function readClaudeSchedules(appDir: string): AutomationsRead {
@@ -107,6 +163,7 @@ export function readClaudeSchedules(appDir: string): AutomationsRead {
   let manifests = 0;
   let stores = 0;
   let sessions = 0;
+  const visited = new Map<string, SessionFile>();
   try {
     const root = lstatSync(appDir, { throwIfNoEntry: false });
     if (root === undefined) return { outcome: "absent", code: null, ...none };
@@ -130,17 +187,10 @@ export function readClaudeSchedules(appDir: string): AutomationsRead {
         for (const entry of entries(appDir, directory)) {
           if (!RECORD_FILE.test(entry.name)) continue;
           if (++sessions > MAX_SESSIONS) return invalid("claude.session_limit");
-          const session = read(appDir, join(directory, entry.name), 256 * 1024);
-          if (session === undefined) continue; // Removed between listing and opening.
-          if (!record(session)) return invalid("claude.session_shape");
-          if (session.scheduledTaskId === undefined) continue;
-          if (typeof session.scheduledTaskId !== "string") return invalid("claude.session_task_id");
+          const session = readSession(appDir, directory, entry.name, ids, visited);
+          if (session === null) continue;
           const automationId = ids.get(session.scheduledTaskId);
-          if (automationId === undefined || session.cliSessionId === undefined) continue;
-          if (typeof session.cliSessionId !== "string" || !CLI_ID.test(session.cliSessionId) || typeof session.sessionId !== "string" || `${session.sessionId}.json` !== entry.name) return invalid("claude.session_id");
-          const created = iso(session.createdAt, "session_createdAt", true);
-          if (created === null) return invalid("claude.session_createdAt");
-          runs.push({ thread_id: session.cliSessionId, automation_id: automationId, status: null, created_at: created, evidence: "session_created" });
+          if (automationId !== undefined) runs.push({ thread_id: session.cliSessionId, automation_id: automationId, status: null, created_at: session.createdAt, evidence: "session_created" });
         }
       }
     }
@@ -149,5 +199,7 @@ export function readClaudeSchedules(appDir: string): AutomationsRead {
     if (error instanceof ReadProblem) return { outcome: error.outcome, code: error.code, ...none };
     if (error instanceof Error && "code" in error && typeof error.code === "string") return { outcome: "unreadable", code: error.code, ...none };
     throw error;
+  } finally {
+    sessionFiles = visited;
   }
 }

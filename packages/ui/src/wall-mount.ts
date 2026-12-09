@@ -49,17 +49,28 @@ export function slots(layout: SceneStats["layout"], { wall, mount }: Pick<SceneS
   return { board: face(ANCHORS.board), rewards: face(ANCHORS.rewards) };
 }
 
+type Placement = { wall: Point[]; x: number; y: number; scale: number; width: number; height: number };
+const placements = new WeakMap<Element, Placement>();
+
+/** A border-box resize makes the previously measured, untransformed dimensions obsolete. */
+export function invalidateMountSize(element: Element): void {
+  placements.delete(element);
+}
+
 /** Sets `element`'s transform so its untransformed box lies, centred and in proportion, on `wall`. */
-export function mount(element: HTMLElement, wall: Point[], stats: SceneStats): void {
-  const width = element.offsetWidth;
-  const height = element.offsetHeight;
+export function mount(element: HTMLElement, wall: Point[], { origin, scale }: Pick<SceneStats, "origin" | "scale">): void {
+  const last = placements.get(element);
+  if (last?.wall === wall && last.x === origin.x && last.y === origin.y && last.scale === scale) return;
+  const width = last?.width ?? element.offsetWidth;
+  const height = last?.height ?? element.offsetHeight;
+  if (width === 0 || height === 0) return;
+  placements.set(element, { wall, x: origin.x, y: origin.y, scale, width, height });
   const wallWidth = (length(wall[0]!, wall[1]!) + length(wall[3]!, wall[2]!)) / 2;
   const wallHeight = (length(wall[0]!, wall[3]!) + length(wall[1]!, wall[2]!)) / 2;
   const fit = Math.min(wallWidth / width, wallHeight / height);
   const u0 = (1 - (width * fit) / wallWidth) / 2;
   const v0 = (1 - (height * fit) / wallHeight) / 2;
   const surface = homography(wall);
-  const { origin, scale } = stats;
   const corners = ([[u0, v0], [1 - u0, v0], [1 - u0, 1 - v0], [u0, 1 - v0]] as const).map(([u, v]) => {
     const p = project(surface, u, v);
     return { x: origin.x + p.x * scale, y: origin.y + p.y * scale };

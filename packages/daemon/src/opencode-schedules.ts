@@ -1,10 +1,10 @@
 // OpenCode 2.2.6's native experimental scheduler. Only metadata columns are selected:
 // action, check and state contain prompts, commands or output and are never read.
 // last_fired_at records admission to the session inbox, not execution or completion.
-import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { sqliteFileStatus } from "./codex-threads.ts";
 import type { Automation, AutomationsRead } from "./schedule-source.ts";
 
 const COLUMNS = ["id", "session_id", "name", "when", "tz", "status", "next_due_at", "last_fired_at", "last_outcome", "retry_at"] as const;
@@ -54,10 +54,11 @@ export function readOpenCodeSchedules(dbPath: string): AutomationsRead {
   if (dbPath === ":memory:") return { outcome: "unsupported", code: "schedule.in_memory", ...none };
   let db: DatabaseSync | undefined;
   try {
-    const info = lstatSync(dbPath, { throwIfNoEntry: false });
-    if (info === undefined) return { outcome: "absent", code: null, ...none };
-    if (!info.isFile() || info.isSymbolicLink()) return { outcome: "unsupported", code: "schedule.not_regular_file", ...none };
+    const status = sqliteFileStatus(dbPath);
+    if (status === "absent") return { outcome: "absent", code: null, ...none };
+    if (status === "not_regular_file") return { outcome: "unsupported", code: "schedule.not_regular_file", ...none };
     db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec("PRAGMA query_only = ON; PRAGMA busy_timeout = 100;");
     const columns = new Set((db.prepare("PRAGMA table_info(schedule)").all() as { name: string }[]).map((column) => column.name));
     if (columns.size === 0) return { outcome: "unsupported", code: "schedule", ...none };
     for (const column of COLUMNS) if (!columns.has(column)) return { outcome: "unsupported", code: `schedule.${column}`, ...none };

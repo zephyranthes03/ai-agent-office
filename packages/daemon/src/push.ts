@@ -33,8 +33,18 @@ export function checkSubscription(value: unknown): PushTarget | { problem: strin
   const p256dh = body.keys?.p256dh;
   const auth = body.keys?.auth;
   const base64url = /^[A-Za-z0-9_-]+$/;
-  if (typeof p256dh !== "string" || !base64url.test(p256dh) || unb64url(p256dh).length !== 65 || unb64url(p256dh)[0] !== 4) return { problem: "keys" };
+  if (typeof p256dh !== "string" || !base64url.test(p256dh)) return { problem: "keys" };
+  const point = unb64url(p256dh);
+  if (point.length !== 65 || point[0] !== 4) return { problem: "keys" };
   if (typeof auth !== "string" || !base64url.test(auth) || unb64url(auth).length !== 16) return { problem: "keys" };
+  const ecdh = createECDH("prime256v1");
+  ecdh.generateKeys();
+  try {
+    ecdh.computeSecret(point);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY") return { problem: "keys" };
+    throw error;
+  }
   return { endpoint: url.href, p256dh, auth };
 }
 
@@ -109,7 +119,13 @@ export class PushSender {
    * same topic still waiting for the device. Failures are logged by status, never thrown.
    */
   async send(payload: unknown, topic: string): Promise<void> {
-    const rows = this.deps.store.pushSubscriptions();
+    let rows: PushSubscriptionRow[];
+    try {
+      rows = this.deps.store.pushSubscriptions();
+    } catch (error) {
+      this.deps.log(`push_read_failed ${(error as Error).name}`);
+      return;
+    }
     if (rows.length === 0) return;
     const body = Buffer.from(JSON.stringify(payload));
     await Promise.all(rows.map((row) => this.sendOne(row, body, topic)));
@@ -125,6 +141,7 @@ export class PushSender {
     try {
       const reply = await post(row.endpoint, {
         method: "POST",
+        redirect: "error",
         headers: { authorization: vapidAuthorization(row.endpoint, this.keyPair(), this.deps.now()), "content-encoding": "aes128gcm", "content-type": "application/octet-stream", ttl: String(TTL_S), urgency: "high", topic },
         body: encrypt(body, row),
         signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
@@ -137,7 +154,12 @@ export class PushSender {
     }
     if (status === 404 || status === 410) {
       // The browser dropped the subscription (unsubscribed, cleared, reinstalled): forget it.
-      this.deps.store.removePushSubscription(row.device_id, row.endpoint);
+      try {
+        this.deps.store.removePushSubscription(row.device_id, row.endpoint);
+      } catch (error) {
+        this.deps.log(`push_remove_failed ${row.device_id} ${(error as Error).name}`);
+        return;
+      }
       this.deps.log(`push_gone ${row.device_id} ${status}`);
     } else if (status < 200 || status >= 300) this.deps.log(`push_refused ${row.device_id} ${status}`);
   }

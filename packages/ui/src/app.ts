@@ -4,7 +4,7 @@
 // card can only send a session home from the office, which the agent never sees. Session text is
 // always set as text, never as markup.
 import type { StandardEvent } from "@agent-office/core";
-import { authenticate, currentToken, detectMode, follow, launchRefused, viewerMode } from "./client.ts";
+import { authenticate, currentToken, detectMode, follow, launchRefused, saveSettings, viewerMode } from "./client.ts";
 import type { Connection, Settings, Warnings } from "./client.ts";
 import type { Notice } from "./notice.ts";
 import { setClockZone } from "./format.ts";
@@ -12,6 +12,7 @@ import { t } from "./i18n/index.ts";
 import type { Attention, ControlsState, Notes, Schedule, SessionView } from "./model.ts";
 import { createOfficeStore } from "./office-store.ts";
 import { createOfficeScene } from "./scene.ts";
+import type { ActorBox } from "./scene.ts";
 import { createFrameClock } from "./frame-rate.ts";
 import { createBatch } from "./batch.ts";
 import { DEFAULT_BOARD } from "./board.ts";
@@ -21,7 +22,7 @@ import { readChoice, writeChoice } from "./prefs.ts";
 import type { Scenery } from "./windows.ts";
 import { weatherOf } from "./weather.ts";
 import { sceneActors } from "./actors.ts";
-import { byId, setData, setStyle, setText } from "./dom.ts";
+import { byId, setData, setText } from "./dom.ts";
 import { createListControls } from "./list-controls.ts";
 import { createListPanel } from "./list-panel.ts";
 import type { ListState } from "./list-panel.ts";
@@ -39,6 +40,7 @@ import { createAlerts } from "./alerts.ts";
 import { renderSchedulePanel } from "./schedule-panel.ts";
 import { createUsagePanel } from "./usage-panel.ts";
 import { createPush } from "./push.ts";
+import { createSettingsPanel } from "./settings-panel.ts";
 
 export function mount(): () => void {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
@@ -59,7 +61,8 @@ export function mount(): () => void {
   let sceneTime = 0;
   /** Which display frames the office is drawn on (frame-rate.ts). */
   const frameClock = createFrameClock();
-  let frameHandle = 0;
+  let frameHandle: number | null = null;
+  let destroyed = false;
   /** A session named by `#session=` before the daemon listed it. */
   let wanted: string | null = null;
   let modeKnown = false;
@@ -71,7 +74,8 @@ export function mount(): () => void {
   let pushStarted = false;
   const language = createLanguageMenu();
   language.use();
-  const scene = createOfficeScene(byId<HTMLCanvasElement>("office"));
+  const canvas = byId<HTMLCanvasElement>("office");
+  const scene = createOfficeScene(canvas);
   scene.setScenery(readChoice<Scenery>(SCENERY_KEY, "the view outside is not readable", "forest", (stored) => (stored === "ocean" ? "ocean" : "forest")));
   // The list beside the office and the buttons over the scene's colleagues.
   const panel = createListPanel({ portraitUrl: scene.portrait, select, setHover, clearHover });
@@ -96,9 +100,11 @@ export function mount(): () => void {
   // Start, stop and restart of an agent's process: the card's buttons and the list's "New session" (computer only).
   const processControls = createProcessControls({ selectedId: () => selectedId, agentName: (agent) => store.office().all.find((view) => view.event.agent === agent)?.agentName ?? agent, now });
   // The full-window office, and the card's panel (a sheet on a phone).
-  const officeOnly = createOfficeOnly(drawScene);
+  const officeOnly = createOfficeOnly(resizeScene);
   const usagePanel = createUsagePanel({ now, officeOnly });
   const syncCardPanel = () => syncSheet(selectedId !== null, mobile.matches);
+  // The owner's settings dialog (main screen only): a save's answer is applied as the stream's `settings` event is.
+  const settingsPanel = createSettingsPanel({ save: (patch) => saveSettings(patch), applied: (settings) => handlers.settings(settings) });
 
   // --- data -----------------------------------------------------------------------------------
   // The stream's events only change what the page knows; the page is worked out and drawn once for
@@ -131,13 +137,14 @@ export function mount(): () => void {
       refresh.ask();
     },
     attention(list: Attention) {
-      const prevReady = store.attention().ready.length;
+      const prevReady = new Map(store.attention().ready.map(turn => [turn.session, turn.since]));
       topBar.alive(now());
       store.setAttention(list);
-      if (list.ready.length > prevReady) void usagePanel.load();
+      if (list.ready.some(turn => prevReady.get(turn.session) !== turn.since)) void usagePanel.load();
       refresh.ask();
     },
     settings(settings: Settings) {
+      settingsPanel.sync(settings);
       alerts.settings(settings);
       store.setSettings(settings);
       wall.setSettings(settings.board ?? DEFAULT_BOARD);
@@ -162,6 +169,7 @@ export function mount(): () => void {
     warnings(next: Warnings) {
       topBar.alive(now());
       topBar.setWarnings(next);
+      refreshCovered();
     },
     controls(next: ControlsState) {
       topBar.alive(now());
@@ -178,9 +186,11 @@ export function mount(): () => void {
     alive() {
       topBar.alive(now());
       topBar.renderLastUpdate();
+      refreshCovered();
     },
     status(status: Connection) {
       topBar.setConnection(status);
+      settingsPanel.setAccess(viewerMode, status, currentToken() !== null);
       byId("pair-panel").hidden = status !== "needs-pair";
       byId("app").classList.toggle("is-pairing", status === "needs-pair");
       if (status === "live" && viewerMode && card.machine() === null) card.loadMachine().catch((error: unknown) => console.warn("agent-office: health unreachable", error));
@@ -195,6 +205,7 @@ export function mount(): () => void {
       note.hidden = status !== "needs-launch";
       // A refused link may mean someone else opened it first: say so instead of a plain "no access".
       if (status === "needs-launch" && launchRefused) note.dataset["refused"] = "true";
+      refreshCovered();
     },
   };
 
@@ -221,6 +232,8 @@ export function mount(): () => void {
     wall.relabel();
     card.relabel();
     processControls.relabel();
+    settingsPanel.relabel();
+    refreshCovered();
     refresh.ask();
   }
 
@@ -236,20 +249,39 @@ export function mount(): () => void {
     if (shown !== null) preview.show(shown);
     byId("office-panel").dataset["level"] = String(store.seating().level);
     byId("app").classList.toggle("is-crowded", store.office().inOffice.length > 6);
-    drawScene();
+    if (!document.hidden) drawScene();
   }
 
   // --- scene ------------------------------------------------------------------------------------
   // The office's header lies over the top of the stage; the office is fitted below it.
-  const officeChrome = document.querySelector(".office-chrome");
+  const officeChrome = document.querySelector<HTMLElement>(".office-chrome");
   if (officeChrome === null) throw new Error("The office's header is missing");
   const stage = byId("stage");
-  const covered = () => Math.max(0, officeChrome.getBoundingClientRect().bottom - stage.getBoundingClientRect().top);
-  function drawScene(): void {
+  let covered = 0;
+  // CSSOM rounds fractional pixel strings. Compare the scene coordinates before writing them.
+  const placedTargets = new WeakMap<HTMLElement, ActorBox>();
+  const measureCovered = () => Math.max(0, officeChrome.getBoundingClientRect().bottom - stage.getBoundingClientRect().top);
+  function refreshCovered(): void {
+    if (document.hidden) return;
+    const next = measureCovered();
+    if (next === covered) return;
+    covered = next;
+    drawScene();
+  }
+  function resizeScene(): void {
+    if (document.hidden || destroyed) return;
+    scene.resize();
+    covered = measureCovered();
+    drawScene(true);
+  }
+  function drawScene(resized = false): void {
+    if (destroyed || document.hidden) return;
+    const previewId = preview.shownId();
+    const previousBox = previewId === null ? undefined : scene.stats()?.actors.find(box => box.id === previewId);
     const seating = store.seating();
     const choices = store.choices();
-    const stats = scene.draw(sceneTime, sceneActors(store.office().inOffice, store.departing().values(), seating.seats, now()), seating.level, { selectedId, hoverId, paused: paused(), reducedMotion: reduce.matches, instant: store.instant(), stateTime: now() / 1000, wanderAfterS: choices.wanderAfterS, waitingRows: seating.waitingRows, showWaiting: store.showWaiting(), needsYouGlow: choices.needsYouGlow, covered: covered(), weather: weatherOf(store.office()) });
-    if (stats === null) return;
+    const stats = scene.draw(sceneTime, sceneActors(store.office().inOffice, store.departing().values(), seating.seats, now()), seating.level, { selectedId, hoverId, paused: paused(), reducedMotion: reduce.matches, instant: store.instant(), stateTime: now() / 1000, wanderAfterS: choices.wanderAfterS, waitingRows: seating.waitingRows, showWaiting: store.showWaiting(), needsYouGlow: choices.needsYouGlow, covered, weather: weatherOf(store.office()) });
+    if (stats === null) return syncLoop(false);
     store.drawn();
     // Out of the front door: the session is on the home tab only now.
     if (store.left(stats.gone)) {
@@ -260,31 +292,57 @@ export function mount(): () => void {
     setData(byId("office-panel"), "weather", stats.weather);
     // Only what changed is written: a frame in which nothing moved leaves the page as it was, and the
     // browser has nothing to lay out again.
-    const shown = new Set(stats.actors.map((box) => box.id));
-    for (const [id, button] of targets) if (button.hidden === shown.has(id)) button.hidden = !shown.has(id);
+    const shown = new Set<string>();
+    for (const box of stats.actors) {
+      shown.add(box.id);
+      const button = targets.get(box.id);
+      if (button === undefined) continue;
+      if (button.hidden) button.hidden = false;
+      const last = placedTargets.get(button);
+      if (box.width !== last?.width) button.style.width = `${box.width}px`;
+      if (box.height !== last?.height) button.style.height = `${box.height}px`;
+    }
+    for (const [id, button] of targets) if (!button.hidden && !shown.has(id)) button.hidden = true;
+    // Badges are measured relative to their buttons. Use the new scene coordinates for
+    // collisions, then move the buttons, so a walk does not force layout just to read a badge.
+    liftBadges(stats.actors, targets);
     for (const box of stats.actors) {
       const button = targets.get(box.id);
       if (button === undefined) continue;
-      setStyle(button, "left", `${box.left}px`);
-      setStyle(button, "top", `${box.top}px`);
-      setStyle(button, "width", `${box.width}px`);
-      setStyle(button, "height", `${box.height}px`);
+      const last = placedTargets.get(button);
+      if (box.left !== last?.left) button.style.left = `${box.left}px`;
+      if (box.top !== last?.top) button.style.top = `${box.top}px`;
       setData(button, "walking", String(box.walking));
       setData(button, "routine", box.routine);
+      placedTargets.set(button, box);
     }
-    liftBadges(stats.actors, targets);
     const layout = stats.layout;
     setText(byId("room-size-label"), t().app.desks(4 + 4 * layout.level));
     setText(byId("room-status"), layout.pendingShrink ? t().app.roomPendingShrink : layout.transitioning ? t().app.roomTransitioning : t().app.roomSettled);
-    if (preview.shownId() !== null) preview.place();
+    if (previewId !== null) {
+      const box = stats.actors.find(actor => actor.id === previewId);
+      if (resized || box?.anchorX !== previousBox?.anchorX || box?.anchorY !== previousBox?.anchorY
+        || box?.top !== previousBox?.top || box?.height !== previousBox?.height) preview.place();
+    }
+    syncLoop(stats.needsFrame);
+  }
+
+  function syncLoop(needsFrame: boolean): void {
+    if (destroyed || paused() || !needsFrame) {
+      if (frameHandle !== null) cancelAnimationFrame(frameHandle);
+      frameHandle = null;
+      frameClock.reset();
+    } else if (frameHandle === null) {
+      frameHandle = requestAnimationFrame(frame);
+    }
   }
   function frame(time: number): void {
+    frameHandle = null;
+    if (destroyed || paused()) return syncLoop(false);
     const delta = frameClock.tick(time);
-    if (delta !== null && !paused()) {
-      sceneTime += delta;
-      drawScene();
-    }
-    frameHandle = requestAnimationFrame(frame);
+    if (delta === null) return syncLoop(true);
+    sceneTime += delta;
+    drawScene();
   }
 
   // --- hover, preview and the pinned card --------------------------------------------------------
@@ -347,6 +405,7 @@ export function mount(): () => void {
   card.wire(on);
   processControls.wire(on);
   usagePanel.wire(on);
+  settingsPanel.wire(on);
   on(byId("expand-office"), "click", () => officeOnly.set(!officeOnly.isOn(), true));
   // The waiting room below the office, where sessions only opened wait and sessions going home leave
   // from. Turned off, the office alone fills the view, nobody waits on screen and leaving is a fade.
@@ -418,13 +477,14 @@ export function mount(): () => void {
     syncCardPanel();
   });
   on(document, "visibilitychange", () => {
-    frameClock.reset();
-    drawScene();
+    if (document.hidden) return syncLoop(false);
+    usagePanel.render();
+    resizeScene();
   });
   on(document, "keydown", (event) => {
     const key = event as KeyboardEvent;
-    // Esc in an open record dialog closes only that dialog.
-    if (key.key === "Escape" && wall.dialogOpen()) return;
+    // Esc in an open dialog (a record or the settings) closes only that dialog, and Tab stays inside it.
+    if (wall.dialogOpen() || settingsPanel.isOpen()) return;
     if (key.key === "Escape") {
       preview.hide();
       // Esc closes an open card first; with none open it leaves the full-window office.
@@ -433,16 +493,18 @@ export function mount(): () => void {
     }
     if (key.key === "Tab" && selectedId !== null && mobile.matches) keepFocusInSheet(key);
   });
-  const resizer = new ResizeObserver(() => {
-    scene.resize();
-    drawScene();
-  });
-  resizer.observe(byId("office"));
+  const resizer = new ResizeObserver(resizeScene);
+  resizer.observe(canvas);
+  resizer.observe(officeChrome);
+  resizer.observe(stage);
+  on(window, "resize", resizeScene);
   // Times on rows and cards move on even while nothing changes.
   const clock = setInterval(() => {
     topBar.renderLastUpdate();
     renderList();
     renderTargets();
+    const stats = scene.stats();
+    if (paused() && stats !== null) liftBadges(stats.actors, targets);
     card.renderDetail();
   }, 15_000);
 
@@ -507,16 +569,21 @@ export function mount(): () => void {
 
   motionLabel();
   syncCardPanel();
+  if (!document.hidden) covered = measureCovered();
   render();
-  frameHandle = requestAnimationFrame(frame);
   // What depends on the clock alone (a scheduled task's bench window, its thread's rest at the desk) is derived again every half minute.
-  const derived = setInterval(update, 30_000);
+  const derived = setInterval(() => {
+    if (!document.hidden) usagePanel.render();
+    update();
+  }, 30_000);
   followFragment();
   connect();
 
   return () => {
+    destroyed = true;
     controller.abort();
-    cancelAnimationFrame(frameHandle);
+    syncLoop(false);
+    refresh.clear();
     clearInterval(clock);
     clearInterval(derived);
     preview.destroy();

@@ -13,6 +13,23 @@ export type TranscriptMeta = Partial<Record<(typeof TRANSCRIPT_META_KEYS)[number
 /** Keys that only a prompt line carries; tool results are `user` lines too, without them. */
 const PROMPT_KEYS = ["turnOrigin", "promptSource"] as const;
 
+/** Scan a transcript tail newest first, parsing only candidate lines and skipping incomplete JSON. */
+export function* newestJsonlObjects(content: string, needle: string): Generator<Record<string, unknown>> {
+  const lines = content.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!line.includes(needle)) continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      continue;
+    }
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) yield value as Record<string, unknown>;
+  }
+}
+
 /**
  * The allowlisted keys of the newest `user` line that is a prompt (it carries `turnOrigin` or
  * `promptSource`; Claude Code also writes tool results as `user` lines). Without such a line, the
@@ -22,19 +39,8 @@ const PROMPT_KEYS = ["turnOrigin", "promptSource"] as const;
  */
 export function transcriptMeta(content: string): TranscriptMeta | null {
   let fallback: TranscriptMeta | null = null;
-  const lines = content.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!;
-    if (!line.includes('"user"')) continue;
-    let value: unknown;
-    try {
-      value = JSON.parse(line);
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      continue;
-    }
-    if (value === null || typeof value !== "object" || Array.isArray(value) || (value as Record<string, unknown>)["type"] !== "user") continue;
-    const record = value as Record<string, unknown>;
+  for (const record of newestJsonlObjects(content, '"user"')) {
+    if (record["type"] !== "user") continue;
     const meta: TranscriptMeta = {};
     for (const key of TRANSCRIPT_META_KEYS) {
       const field = record[key];

@@ -65,27 +65,58 @@ export function onlyProcess(output: string): number | null {
 }
 
 /** Runs a command with only the variables it needs; output past the limit is dropped. */
-export function runCommand(path: string, args: readonly string[], timeoutMs: number, env: Record<string, string>): Promise<CommandOutcome> {
+export function runCommand(path: string, args: readonly string[], timeoutMs: number, env: Record<string, string>, killGraceMs = 2000): Promise<CommandOutcome> {
   return new Promise((resolve) => {
     const child = spawn(path, [...args], { env, shell: false, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let settled = false;
+    let killTimer: NodeJS.Timeout | undefined;
+    const settle = (result: CommandOutcome): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      resolve(result);
+    };
+    const discardOutput = (): void => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    const finishTimeout = (): void => {
+      discardOutput();
+      settle({ outcome: "timeout" });
+    };
     const timer = setTimeout(() => {
       timedOut = true;
+      // The child may already have exited while a descendant still holds its pipes.
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finishTimeout();
+        return;
+      }
       child.kill("SIGTERM");
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        discardOutput();
+      }, killGraceMs);
     }, timeoutMs);
-    child.stdout.setEncoding("utf8").on("data", (text: string) => (stdout = (stdout + text).slice(0, MAX_OUTPUT)));
-    child.stderr.setEncoding("utf8").on("data", (text: string) => (stderr = (stderr + text).slice(0, MAX_OUTPUT)));
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      if (stdout.length < MAX_OUTPUT) stdout += text.slice(0, MAX_OUTPUT - stdout.length);
+    });
+    child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      if (stderr.length < MAX_OUTPUT) stderr += text.slice(0, MAX_OUTPUT - stderr.length);
+    });
     child.on("error", (error: NodeJS.ErrnoException) => {
-      clearTimeout(timer);
-      resolve({ outcome: "failed", code: error.code ?? error.name });
+      settle({ outcome: "failed", code: error.code ?? error.name });
+    });
+    child.on("exit", () => {
+      if (timedOut) finishTimeout();
     });
     child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      if (timedOut) resolve({ outcome: "timeout" });
-      else if (code === null) resolve({ outcome: "failed", code: signal ?? "signal" });
-      else resolve({ outcome: "exited", code, stdout, stderr });
+      if (timedOut) settle({ outcome: "timeout" });
+      else if (code === null) settle({ outcome: "failed", code: signal ?? "signal" });
+      else settle({ outcome: "exited", code, stdout, stderr });
     });
   });
 }

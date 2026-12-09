@@ -1,18 +1,19 @@
 // The loopback HTTP API. Every request must name this daemon's own address in `Host` (and in
 // `Origin` when a browser sends one), which defeats DNS rebinding; no CORS headers are sent, so web
 // pages cannot read anything. Every route except /v1/health, the launch-code exchange and the UI's
-// static files needs a bearer token: the owner's token (the token file) for everything, or a UI
-// token (ui-auth.ts) for the read routes only. Bodies are at most 16 KiB. Responses carry fixed
+// static files needs a bearer token. Only the owner token can use /v1/ui/launch, /v1/viewer/*,
+// /v1/hook/* and /v1/events. UI tokens allow reads and local actions (settings, notes, dismiss, open session
+// and session/service lifecycle controls). Bodies are at most 16 KiB. Responses carry fixed
 // error codes and never echo what was sent.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { CHALLENGE_PATTERN, DAEMON_PROOF_PREFIX } from "@agent-office/core";
-import type { StandardEvent, Warnings } from "@agent-office/core";
+import type { SceneSettings, SettingsPatch, StandardEvent, Warnings } from "@agent-office/core";
 import type { Attention } from "./attention.ts";
 import type { Ingestor, Prepared, Rejection } from "./ingest.ts";
-import type { SceneSettings } from "./config.ts";
+import { parseSettingsPatch } from "./config.ts";
 import type { Notes } from "./notes.ts";
 import { parseNote } from "./notes.ts";
 import type { Notification } from "./notifier.ts";
@@ -47,8 +48,9 @@ export type ApiDeps = {
   /** The viewer listener's pairing and devices; null when the daemon runs without one. */
   viewer: { url: string; access: ViewerAccess } | null;
   notes: Notes;
-  /** The owner's settings the screens need, sent when a stream opens. */
-  settings: SceneSettings;
+  /** Current settings for an API read or a newly opened stream. */
+  settings: () => SceneSettings;
+  updateSettings: (patch: SettingsPatch) => { settings: SceneSettings } | { status: number; error: string };
   /** What the screens should warn about, looked up fresh when a stream opens (hooks that do not reach the daemon). */
   warnings: () => Warnings;
   /** Called after a note changed (publishes the notes to every stream). */
@@ -57,7 +59,7 @@ export type ApiDeps = {
   controls: { state: () => ControlsState; request: (session: string, control: "stop" | "restart", key: string, instance: unknown) => ControlReply; start: (agent: unknown, cwd: unknown, key: string) => ControlReply ; service: (agent: string, control: ControlName, key: string, instance: unknown) => ControlReply };
 };
 export type { Warnings };
-export type Api = { server: Server; broadcast: (events: StandardEvent[]) => void; broadcastAttention: (list: Attention) => void; broadcastNotification: (notification: Notification) => void; broadcastNotes: (notes: Record<string, unknown>) => void; broadcastWarnings: (warnings: Warnings) => void; broadcastSchedule: (schedule: Schedule) => void; broadcastControls: (state: ControlsState) => void; shutdown: () => Promise<void> };
+export type Api = { server: Server; broadcast: (events: StandardEvent[]) => void; broadcastAttention: (list: Attention) => void; broadcastNotification: (notification: Notification) => void; broadcastNotes: (notes: Record<string, unknown>) => void; broadcastSettings: (settings: SceneSettings) => void; broadcastWarnings: (warnings: Warnings) => void; broadcastSchedule: (schedule: Schedule) => void; broadcastControls: (state: ControlsState) => void; shutdown: () => Promise<void> };
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
@@ -110,7 +112,7 @@ export function createApi(deps: ApiDeps): Api {
       const uiToken = deps.ui.redeem(code);
       return uiToken === null ? send(res, 401, { error: "launch_code_invalid" }) : send(res, 201, { token: uiToken });
     }
-    if (!path.startsWith("/v1/")) return serveUiFile(res, deps.uiRoot, path, method);
+    if (!path.startsWith("/v1/")) return await serveUiFile(req, res, deps.uiRoot, path, method);
     const who = caller(req.headers.authorization);
     if (who === null) return send(res, 401, { error: "unauthorized" });
     if (path === "/v1/ui/launch") {
@@ -163,6 +165,16 @@ export function createApi(deps: ApiDeps): Api {
       if (!deps.ingestor.apply(prepared.filter((item): item is Prepared => !("code" in item)))) return send(res, 503, { error: "store_unavailable" });
       const results = prepared.map((item, index) => ("code" in item ? { index, ok: false, error: (item as Rejection).code } : { index, ok: true }));
       return send(res, 202, { results });
+    }
+    if (path === "/v1/settings") {
+      if (method === "GET") return send(res, 200, { settings: deps.settings() });
+      if (method !== "PATCH") return send(res, 405, { error: "method_not_allowed" });
+      const body = await readBody(req);
+      if ("status" in body) return sendBodyError(res, body);
+      const patch = parseSettingsPatch(body.value);
+      if (patch === null) return send(res, 400, { error: "invalid_settings" });
+      const result = deps.updateSettings(patch);
+      return "error" in result ? send(res, result.status, { error: result.error }) : send(res, 200, result);
     }
     if (path === "/v1/notes") return method === "GET" ? send(res, 200, { notes: deps.notes.all() }) : send(res, 405, { error: "method_not_allowed" });
     const noteRoute = /^\/v1\/sessions\/([^/]+)\/note$/.exec(path);
@@ -269,7 +281,7 @@ export function createApi(deps: ApiDeps): Api {
     }
     if (path === "/v1/stream") {
       if (method !== "GET") return send(res, 405, { error: "method_not_allowed" });
-      return streams.open(req, res, null, sseEvent("sessions", deps.ingestor.sessions()) + sseEvent("attention", deps.attention()) + sseEvent("schedule", deps.schedule()) + sseEvent("notes", deps.notes.all()) + sseEvent("settings", deps.settings) + sseEvent("warnings", deps.warnings()) + sseEvent("controls", deps.controls.state()));
+      return streams.open(req, res, null, sseEvent("sessions", deps.ingestor.sessions()) + sseEvent("attention", deps.attention()) + sseEvent("schedule", deps.schedule()) + sseEvent("notes", deps.notes.all()) + sseEvent("settings", deps.settings()) + sseEvent("warnings", deps.warnings()) + sseEvent("controls", deps.controls.state()));
     }
     return send(res, 404, { error: "not_found" });
   }
@@ -298,6 +310,9 @@ export function createApi(deps: ApiDeps): Api {
     },
     broadcastNotes(notes) {
       streams.send(sseEvent("notes", notes));
+    },
+    broadcastSettings(settings) {
+      streams.send(sseEvent("settings", settings));
     },
     broadcastWarnings(warnings) {
       streams.send(sseEvent("warnings", warnings));

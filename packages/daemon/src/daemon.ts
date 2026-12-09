@@ -14,7 +14,7 @@ import { appLink, defaultClaudeAppDir } from "./app-links.ts";
 import { AttentionTracker } from "./attention.ts";
 import { BoardRecord } from "./board.ts";
 import type { Attention } from "./attention.ts";
-import { loadConfig, loadPricingOverrides, sceneSettings } from "./config.ts";
+import { loadConfig, loadPricingOverrides, saveSettingsPatch, sceneSettings } from "./config.ts";
 import { drainSpool } from "./drain.ts";
 import { createLog, ensureToken, officeHome, pathsFor, prepareFolders, privacyProblems, writeAtomic } from "./files.ts";
 import type { Paths } from "./files.ts";
@@ -37,7 +37,7 @@ import type { Warnings } from "./server.ts";
 import { TranscriptWatch } from "./transcript-watch.ts";
 import { UiAuth } from "./ui-auth.ts";
 import { notificationForViewer } from "./viewer.ts";
-import { removeOldQuarantine, rotateSpool } from "./spool.ts";
+import { pendingDrainWaitMs, removeOldQuarantine, rotateSpool } from "./spool.ts";
 import { Store, StoreLockedError } from "./store.ts";
 import { agentHomes, readCodexTurnMeta, readTranscriptMeta } from "./log-files.ts";
 import { UsageCollector } from "./usage.ts";
@@ -195,7 +195,28 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
     openSession: (id) => opener.open(id),
     viewer: viewerUrl === null || access === null ? null : { url: viewerUrl, access },
     notes,
-    settings: sceneSettings(config),
+    settings: () => sceneSettings(config),
+    updateSettings(patch) {
+      const saved = saveSettingsPatch(paths.config, patch, validators);
+      if (!saved.ok) return { status: 500, error: saved.code };
+      const { language, cast, notificationSound, notify, labelsShow, needsYouGlow, wanderAfterS, awayAfterS, problem } = saved.config;
+      const awayChanged = awayAfterS !== config.awayAfterS;
+      Object.assign(config, { language, cast, notificationSound, labelsShow, needsYouGlow, wanderAfterS, awayAfterS, problem });
+      config.notify = { ...config.notify, ready: notify.ready };
+      notifier.setReady(notify.ready);
+      attention.setAwayAfterS(awayAfterS);
+      const settings = sceneSettings(config);
+      api.broadcastSettings(settings);
+      viewer?.broadcastSettings(settings);
+      if (awayChanged) {
+        try {
+          publishAttention();
+        } catch (error) {
+          log(`attention_failed ${(error as Error).name} ${(error as NodeJS.ErrnoException).code ?? ""}`.trim());
+        }
+      }
+      return { settings };
+    },
     warnings: () => {
       checkHooks();
       return warnings;
@@ -287,7 +308,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
   // it, and only then start the clock, so replayed sessions are not marked stale by an early tick.
   // A spool that cannot be drained is logged, not fatal: the daemon still starts.
   guarded("drain", () => rotateSpool(paths.spool, now()))();
-  await sleep(graceMs);
+  // Timers can wake just before the wall-clock deadline. Recheck it, but bound the
+  // total requested sleep with a monotonic deadline in case the wall clock moves back.
+  const deadline = performance.now() + graceMs + 50;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let remaining = graceMs; // Allow outstanding writers their grace if inspection fails.
+    guarded("drain", () => { remaining = pendingDrainWaitMs(paths.spool, now(), graceMs); })();
+    const budgetLeft = deadline - performance.now();
+    if (remaining <= 0 || budgetLeft <= 0) break;
+    await sleep(Math.min(remaining, Math.max(1, budgetLeft)));
+  }
   guarded("drain", drain)();
   guarded("cleanup", cleanup)();
   const timers = [

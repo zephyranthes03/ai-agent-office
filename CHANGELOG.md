@@ -4,6 +4,10 @@ User-visible changes only.
 
 ## Unreleased
 
+- Settings in the office header lets you change the language, notification sound, finished-turn notices, character cast, name labels, needs-you glow, and stroll and go-home timers while the office is running. The daemon exposes these settings through `GET /v1/settings` and `PATCH /v1/settings` and still loads valid fields from `config.json` when an unrelated field fails validation.
+- The office wall board and monthly records now follow your choice of Korean or English. The Home tab also lets you filter sessions by OpenCode or pi.
+- The desktop app, browser UI and documentation now use the same name, **AI Agent Office**.
+
 - Fixed a browser startup failure when the usage panel loaded its shared date helpers.
 - Usage estimates now round half a cent up on display, including totals across agents.
 

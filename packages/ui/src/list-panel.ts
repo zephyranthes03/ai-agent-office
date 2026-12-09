@@ -68,7 +68,7 @@ export function createListPanel(deps: ListPanelDeps) {
     byId("tab-count-all").textContent = String(allTab(office, showInternal).length);
     // Like the All tab's number follows its checkbox, the home tab's follows its conditions (not the search box).
     byId("tab-count-home").textContent = String(homeFiltered(office.home, homeFilter, now()).length);
-    document.title = office.counts.needsYou > 0 ? `(${office.counts.needsYou}) agent office` : "agent office";
+    document.title = office.counts.needsYou > 0 ? `(${office.counts.needsYou}) AI Agent Office` : "AI Agent Office";
   }
 
   function renderList({ office, tab, query, homeFilter, showInternal, selectedId, now, controlChip }: ListState): void {

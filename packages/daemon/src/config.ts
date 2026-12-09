@@ -1,10 +1,10 @@
 // `~/.agent-office/config.json`, validated against the config schema. A missing file means the
-// defaults; an unreadable or invalid one also means the defaults, and the problem is reported
-// (log and /health) instead of stopping the daemon.
-import { readFileSync } from "node:fs";
+// defaults. A schema problem is reported (log and /health) even when valid v1 fields can be used.
+import { lstatSync, readFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import type { PricingOverrides, StatesConfig } from "@agent-office/core";
+import type { PricingOverrides, SettingsPatch, StatesConfig } from "@agent-office/core";
 import { DEFAULT_STATES, parsePricingOverrides, statesConfig } from "@agent-office/core";
+import { writeAtomic } from "./files.ts";
 import type { NotifyRules } from "./notifier.ts";
 import type { Validators } from "./validate.ts";
 
@@ -68,7 +68,20 @@ export const DEFAULT_BOARD: BoardSettings = { show: true, preset: "combined", re
 
 const DEFAULT_NEEDS_YOU_MARKER: NeedsYouMarker = { stronger_after_min: 5, strongest_after_min: 15 };
 
-export const sceneSettings = (config: DaemonConfig): SceneSettings => ({ wander_after_s: config.wanderAfterS, cast: config.cast, species: config.species, board: config.board, schedule: { bench_before_min: config.schedule.benchBeforeS / 60, rest_after_min: config.schedule.restAfterS / 60, time_zone: config.usageTimeZone }, labels: { show: config.labelsShow }, needs_you_marker: config.needsYouMarker, needs_you_glow: config.needsYouGlow, language: config.language, notification_sound: config.notificationSound });
+export const sceneSettings = (config: DaemonConfig): SceneSettings => ({
+  wander_after_s: config.wanderAfterS,
+  cast: config.cast,
+  species: config.species,
+  board: config.board,
+  schedule: { bench_before_min: config.schedule.benchBeforeS / 60, rest_after_min: config.schedule.restAfterS / 60, time_zone: config.usageTimeZone },
+  away_after_min: config.awayAfterS / 60,
+  notifications_ready: config.notify.ready,
+  labels: { show: config.labelsShow },
+  needs_you_marker: config.needsYouMarker,
+  needs_you_glow: config.needsYouGlow,
+  language: config.language,
+  notification_sound: config.notificationSound,
+});
 
 const DEFAULT_SPECIES: Record<string, string> = { "claude-code": "cat", codex: "otter" };
 export const DEFAULT_PORT = 47631;
@@ -124,24 +137,66 @@ export const DEFAULT_NOTIFY: NotifyRules = notifyRules(undefined, undefined);
 
 const defaults = (problem: string | null): DaemonConfig => ({ states: DEFAULT_STATES, longTurnS: LONG_TURN_MIN * 60, awayAfterS: AWAY_AFTER_MIN * 60, port: DEFAULT_PORT, reorderWindowS: 600, historyDays: 90, eventsDays: 30, usageDailyDays: 400, usageTimeZone: LOCAL_ZONE(), dayStartsAt: "00:00", pricingOverridesFile: "custom-pricing.json", notify: DEFAULT_NOTIFY, desktopNotifications: true, notificationSound: "chime", viewerDetail: "status", wanderAfterS: 300, cast: "per-session", species: DEFAULT_SPECIES, board: DEFAULT_BOARD, schedule: { benchBeforeS: BENCH_BEFORE_MIN * 60, missedAfterS: MISSED_AFTER_MIN * 60, restAfterS: REST_AFTER_MIN * 60 }, labelsShow: "needs-you", needsYouMarker: DEFAULT_NEEDS_YOU_MARKER, needsYouGlow: true, language: "auto", problem });
 
-export function loadConfig(path: string, validators: Validators): DaemonConfig {
+// Node 22 supports raw JSON values and reviver source text; the project's ES2023 typings predate them.
+const exactJSON = JSON as JSON & {
+  rawJSON(source: string): unknown;
+  isRawJSON(value: unknown): value is { rawJSON: string };
+};
+
+/** Keep the literal of every existing number on writes, including opaque integers beyond 2^53. */
+function preserveNumbers(_key: string, value: unknown, context?: { source?: string }): unknown {
+  if (typeof value !== "number") return value;
+  if (context?.source === undefined) throw new Error("JSON parser did not provide the number literal");
+  return exactJSON.rawJSON(context.source);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || (prototype === null && !exactJSON.isRawJSON(value));
+}
+
+/** A missing document is an empty v1 configuration. Other read failures must also prevent writes. */
+function readConfig(path: string, reviver?: typeof preserveNumbers): { raw: unknown } | { problem: string } {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return defaults(code === "ENOENT" ? null : `config.json unreadable (${code ?? "error"})`);
+    if (code === "ENOENT") return { raw: { schema_version: 1 } };
+    return { problem: `config.json unreadable (${code ?? "error"})` };
   }
-  let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    return { raw: JSON.parse(text, reviver) as unknown };
   } catch (error) {
-    if (error instanceof SyntaxError) return defaults("config.json is not valid JSON");
+    if (error instanceof SyntaxError) return { problem: "config.json is not valid JSON" };
     throw error;
   }
-  const errors = validators.config(raw);
-  if (errors.length > 0) return defaults(`config.json does not match the schema: ${errors.slice(0, 3).join("; ")}`);
-  const config = raw as {
+}
+
+/** Check sections in isolation against the same schema. Only a failing object section needs
+ * subdivision. Passing the enclosing path keeps nested bounds, enums and map entries intact. */
+function validFields(object: Record<string, unknown>, accepts: (fields: Record<string, unknown>) => boolean): Record<string, unknown> {
+  const fields: [string, unknown][] = [];
+  for (const [key, value] of Object.entries(object)) {
+    const acceptsValue = (candidate: unknown) => accepts({ [key]: candidate });
+    if (acceptsValue(value)) fields.push([key, value]);
+    else if (isPlainObject(value) && acceptsValue({})) {
+      const recovered = validFields(value, acceptsValue);
+      if (Object.keys(recovered).length > 0) fields.push([key, recovered]);
+    }
+  }
+  return Object.fromEntries(fields);
+}
+
+export function loadConfig(path: string, validators: Validators): DaemonConfig {
+  const file = readConfig(path);
+  if ("problem" in file) return defaults(file.problem);
+  const errors = validators.config(file.raw);
+  const problem = errors.length ? `config.json does not match the schema: ${errors.slice(0, 3).join("; ")}` : null;
+  if (!isPlainObject(file.raw) || file.raw["schema_version"] !== 1) return defaults(problem);
+  const valid = problem === null ? file.raw : validFields(file.raw, (fields) => validators.config({ ...fields, schema_version: 1 }).length === 0);
+  const config = valid as {
     states?: Partial<StatesConfig> & { long_turn_min?: number; away_after_min?: number };
     daemon?: { port?: number; reorder_window_s?: number };
     storage?: { retention_days?: { history?: number; events?: number; usage_daily?: number } };
@@ -180,8 +235,66 @@ export function loadConfig(path: string, validators: Validators): DaemonConfig {
     needsYouMarker: { ...DEFAULT_NEEDS_YOU_MARKER, ...config.scene?.needs_you_marker },
     needsYouGlow: config.scene?.needs_you_glow ?? true,
     language: config.ui?.language ?? "auto",
-    problem: null,
+    problem,
   };
+}
+
+const oneOf = (...allowed: string[]) => (value: unknown) => typeof value === "string" && allowed.includes(value);
+const isBoolean = (value: unknown) => typeof value === "boolean";
+const duration = (max: number) => (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max;
+
+// The API caps duration edits. Existing v1 files may contain larger nonnegative integers.
+const PATCH_FIELDS = {
+  language: ["ui", "language", oneOf("auto", "ko", "en")],
+  cast: ["scene", "cast", oneOf("per-session", "per-agent", "per-project")],
+  notification_sound: ["notifications", "sound", oneOf("chime", "animal", "off")],
+  notifications_ready: ["notifications", "ready", isBoolean],
+  labels_show: ["labels", "show", oneOf("needs-you", "everyone", "on-hover")],
+  needs_you_glow: ["scene", "needs_you_glow", isBoolean],
+  wander_after_s: ["scene", "wander_after_s", duration(3600)],
+  away_after_min: ["states", "away_after_min", duration(1440)],
+} satisfies Record<keyof SettingsPatch, [string, string, (value: unknown) => boolean]>;
+
+function knownSetting(key: PropertyKey): key is keyof SettingsPatch {
+  return Object.hasOwn(PATCH_FIELDS, key);
+}
+
+export function parseSettingsPatch(body: unknown): SettingsPatch | null {
+  if (!isPlainObject(body)) return null;
+  const keys = Reflect.ownKeys(body);
+  if (keys.length === 0 || !keys.every((key) => knownSetting(key) && PATCH_FIELDS[key][2](body[key]))) return null;
+  return body;
+}
+
+export function saveSettingsPatch(path: string, patch: SettingsPatch, validators: Validators): { ok: true; config: DaemonConfig } | { ok: false; code: string } {
+  const failure = { ok: false, code: "config_unwritable" } as const;
+  // Atomic replacement of a symlink would detach the owner's linked configuration.
+  try {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (entry && !entry.isFile()) return failure;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code) return failure;
+    throw error;
+  }
+  const file = readConfig(path, preserveNumbers);
+  if ("problem" in file || !isPlainObject(file.raw)) return failure;
+  const version = file.raw["schema_version"];
+  if ((exactJSON.isRawJSON(version) ? Number(version.rawJSON) : version) !== 1) return failure;
+  const merged = { ...file.raw };
+  for (const name of Object.keys(patch)) {
+    if (!knownSetting(name) || !PATCH_FIELDS[name][2](patch[name])) return { ok: false, code: "invalid_settings" };
+    const [section, key] = PATCH_FIELDS[name];
+    const current = merged[section];
+    if (current !== undefined && !isPlainObject(current)) return failure;
+    merged[section] = { ...current, [key]: patch[name] };
+  }
+  try {
+    writeAtomic(path, JSON.stringify(merged, null, 2) + "\n");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code) return failure;
+    throw error;
+  }
+  return { ok: true, config: loadConfig(path, validators) };
 }
 
 /** Reads `~/.agent-office/custom-pricing.json` when present inside `home`; logs and ignores an unreadable or invalid file. */

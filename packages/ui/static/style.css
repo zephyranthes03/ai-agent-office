@@ -641,3 +641,58 @@ body[data-mode="viewer"] .note-editor {display: none;}
 .fatigue-sweat::after {width: 5px; height: 6px; left: 12px; top: 1px;}
 
 .actor-badge.fatigue .tag-text {display: none;}
+
+/* Office settings (settings-panel.ts): a quiet button at the end of the top bar, and a dialog on the
+   record dialogs' cream paper with the settings in three groups. The dialog's own box has no padding,
+   so a click on the dialog element itself is always on its backdrop. */
+.settings-button {display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px 4px 8px; white-space: nowrap;}
+.settings-glyph {flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round;}
+body[data-mode="viewer"] .settings-button {display: none !important;}
+.record-dialog.settings-dialog {width: min(540px, calc(100% - 32px)); padding: 0;}
+.settings-form {padding: 28px 28px 22px;}
+.settings-section {min-width: 0; margin: 0; padding: 0; border: 0;}
+.settings-section + .settings-section {margin-top: 22px;}
+.settings-section legend {padding: 0; margin-bottom: 9px; font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #84917b;}
+.setting-row {display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 16px; padding: 13px 15px; border: 1px solid #e0e4d4; background: #f5f5ea;}
+.setting-row + .setting-row {border-top-color: #e8ebdf;}
+.setting-row:not(:first-of-type) {margin-top: -1px;}
+.setting-row:first-of-type {border-radius: 11px 11px 0 0;}
+.setting-row:last-of-type {border-radius: 0 0 11px 11px;}
+.setting-row:only-of-type {border-radius: 11px;}
+.setting-row > label {font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--ink);}
+.setting-help {grid-column: 1 / -1; font-size: 11px; line-height: 1.6; color: #899380;}
+.setting-row select, .setting-amount input {min-height: 34px; padding: 6px 10px; border: 1px solid #d2d8c5; border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px;}
+.setting-row select {max-width: 230px; cursor: pointer;}
+.setting-row select:hover {background: #fdfdf7; border-color: #bfc9b1;}
+.setting-amount {display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: #7d8976; white-space: nowrap;}
+.setting-amount input {width: 86px; text-align: right; font-variant-numeric: tabular-nums;}
+.setting-amount input[aria-invalid="true"] {border-color: #c27e52; background: #fdf3ea;}
+.setting-row select:focus-visible, .setting-amount input:focus-visible, .setting-toggle input:focus-visible {outline: 3px solid #688b98; outline-offset: 2px;}
+.setting-toggle input {appearance: none; position: relative; flex: none; width: 38px; height: 22px; margin: 0; border: 1px solid #c8d0bb; border-radius: 11px; background: #e3e6d9; cursor: pointer; transition: background-color .15s, border-color .15s;}
+.setting-toggle input::before {content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fffff9; box-shadow: 0 1px 2px #34473533; transition: transform .15s;}
+.setting-toggle input:checked {border-color: #67835a; background: #789466;}
+.setting-toggle input:checked::before {transform: translateX(16px);}
+.setting-toggle > label {cursor: pointer;}
+.setting-row :disabled {opacity: .5; cursor: default;}
+.settings-actions {display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 24px; padding-top: 18px; border-top: 1px solid #e0e3d4;}
+.settings-status {flex: 1 1 180px; min-height: 18px; font-size: 12px; line-height: 1.5; color: #6e7d66;}
+.settings-status[data-state="saved"] {color: #4d6d45; font-weight: 600;}
+.settings-status[data-state="saved"]::before {content: "✓ ";}
+.settings-status[data-state="error"] {color: #a3562f; font-weight: 600;}
+.settings-save {min-width: 96px; border-color: #5f7a55; background: #6d8960; color: #fffff7; font-weight: 600;}
+.settings-save:hover {background: #5f7a55;}
+.settings-save:disabled {border-color: #c3ccb8; background: #c9d2bf; opacity: 1;}
+/* Korean has no capitals: the kickers and group names keep their size and lose the wide tracking. */
+:lang(ko) .record-dialog .record-kicker, :lang(ko) .settings-section legend {font-size: 10px; letter-spacing: .04em;}
+@media (max-width: 600px) {
+  .record-dialog.settings-dialog {position: fixed; inset: auto 0 0; margin: 0; width: 100%; max-width: none; max-height: 90dvh; border-radius: 18px 18px 0 0; padding: 0;}
+  .settings-form {padding: 22px 18px max(20px, env(safe-area-inset-bottom));}
+  .setting-row {padding: 12px 13px; gap: 6px 12px;}
+  .setting-row select {max-width: 52vw;}
+  .setting-amount input {width: 76px;}
+  .settings-actions button {min-height: 44px;}
+}
+@media (max-width: 520px) {
+  .settings-button {justify-content: center; min-width: 36px; min-height: 36px; padding-inline: 8px;}
+  .settings-button > span {position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;}
+}

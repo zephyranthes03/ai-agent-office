@@ -43,7 +43,11 @@ export class Notifier {
   private taskOf: (key: string) => { agent: string; name: string | null } | undefined = () => undefined;
 
   constructor(rules: NotifyRules) {
-    this.rules = rules;
+    this.rules = { ...rules };
+  }
+
+  setReady(enabled: boolean): void {
+    this.rules.ready = enabled;
   }
 
   /** Marks every entry listed now as already known; notifications start after this. */

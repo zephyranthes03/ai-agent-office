@@ -4,7 +4,7 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Node (planned stack, see docs/decisions/0001-tech-stack.md)
+# Node
 node_modules/
 dist/
 build/
@@ -24,7 +24,7 @@ spool/
 .omc/
 .claude/settings.local.json
 
-# Art production working folder (generated references, see docs/decisions/0026-human-cast-and-character-art.md)
+# Art production working folder (generated references)
 output/
 
 # Playwright output

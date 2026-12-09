@@ -3,7 +3,7 @@
 // and reads the stream with that token in the Authorization header. No cookie is used: cookies are
 // shared by every port of 127.0.0.1. The token is kept in this tab's sessionStorage, so a reload works
 // and other tabs and origins never see it.
-import type { FromOlderDaemon, SceneSettings, StandardEvent, Warnings } from "@agent-office/core";
+import type { FromOlderDaemon, SceneSettings, SettingsPatch, StandardEvent, Warnings } from "@agent-office/core";
 import type { Attention, ControlsState, Notes, Schedule } from "./model.ts";
 import type { Notice } from "./notice.ts";
 import { createSseParser } from "./sse.ts";
@@ -12,7 +12,7 @@ const STORAGE_KEY = "agent-office.ui-token";
 const LAUNCH = /^#launch=([0-9a-f]{64})$/;
 const RETRY_MS = [1000, 2000, 5000, 10_000];
 
-/** As the daemon sends them; older daemons leave out `cast`, `species`, `board`, `schedule` (and in it `rest_after_min`), `labels`, `needs_you_marker`, `needs_you_glow`, `language` and `notification_sound`. */
+/** As the daemon sends them; older daemons leave out `cast`, `species`, `board`, `schedule` (and in it `rest_after_min`), `labels`, `needs_you_marker`, `needs_you_glow`, `language`, `notification_sound`, `away_after_min` and `notifications_ready`. */
 export type Settings = Pick<SceneSettings, "wander_after_s"> & Partial<Omit<SceneSettings, "wander_after_s" | "schedule">> & { schedule?: FromOlderDaemon<SceneSettings["schedule"], "rest_after_min"> };
 export type Connection = "connecting" | "live" | "retrying" | "needs-launch" | "needs-pair" | "failed";
 /** The daemon's `warnings` event: `hooks` when hooks are not, or may not be, reaching it (older daemons never send it). */
@@ -111,6 +111,43 @@ export async function authenticate(): Promise<string | null> {
     // An expired or used code: fall back to a token this tab already has.
   }
   return stored();
+}
+
+/** What became of a settings change: the daemon's settings after it, or why nothing was saved (`status` 0: no reply). */
+export type SaveResult = { ok: true; settings: Settings } | { ok: false; error: string; status: number };
+
+/**
+ * Sends the owner's changed settings (PATCH /v1/settings): the daemon writes them to config.json,
+ * answers with its settings and sends them to every open stream. Only the daemon's own answer counts
+ * as saved; the viewer, a tab without a token and an unreachable daemon save nothing.
+ */
+export async function saveSettings(patch: SettingsPatch, token: string | null = stored()): Promise<SaveResult> {
+  if (viewerMode || token === null) return { ok: false, error: "no_access", status: 0 };
+  let reply: Response;
+  try {
+    reply = await fetch("/v1/settings", { method: "PATCH", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(patch), cache: "no-store" });
+  } catch (error) {
+    console.warn("agent-office: settings not saved, the daemon is unreachable", error);
+    return { ok: false, error: "network", status: 0 };
+  }
+  const body = await replyBody(reply);
+  if (reply.ok && typeof body.settings === "object" && body.settings !== null) return { ok: true, settings: body.settings as Settings };
+  // Without the daemon's settings in its answer, the change is not known to have been saved.
+  if (reply.ok) return { ok: false, error: "unconfirmed", status: reply.status };
+  if (reply.status === 401) return { ok: false, error: "unauthorized", status: 401 };
+  // A daemon from before the settings route, or the viewer's listener.
+  if (reply.status === 404 || reply.status === 405) return { ok: false, error: "unsupported", status: reply.status };
+  return { ok: false, error: typeof body.error === "string" ? body.error : "http", status: reply.status };
+}
+
+async function replyBody(reply: Response): Promise<{ settings?: unknown; error?: unknown }> {
+  try {
+    const body: unknown = await reply.json();
+    return typeof body === "object" && body !== null ? body : {};
+  } catch (error) {
+    console.warn(`agent-office: the settings reply (HTTP ${reply.status}) is not JSON`, error);
+    return {};
+  }
 }
 
 /** Follows /v1/stream until `signal` aborts, reconnecting with back-off; each connect starts from the full lists. */

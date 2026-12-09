@@ -5,11 +5,11 @@ read_when: You implement or change a sub-tab, or need to know where a setting or
 
 # Control tab
 
-The control tab is the second tab beside the game screen. It shows the same data as tables and lists and is where you search and operate. The game screen is for seeing everything at a glance; the control tab is for finding and acting.
+The office currently fits on one screen. The canvas sits beside a side panel with six session tabs (Needs you, Working, Resting, Waiting room, All and Home). Expand Usage for limits and costs or Schedule for tasks and background services. The local screen has a language selector, a per-session character picker and a Settings dialog, opened from the button at the end of the top bar. The dialog changes the office language, how sessions get their characters, whose name tags show, the needs-you light, the notification sound, finished-turn notifications, and when colleagues stroll and go home. It saves them to `config.json` through the local settings API, and every open screen follows at once; it reports a save only after the daemon confirms it. The read-only viewer does not offer it.
 
-The session list and the attention list also stay beside the scene on the game screen, as its Needs you, Working, Resting and All tabs; the control tab keeps the tables, search and operations.
+## Planned Control tab
 
-## Sub-tabs
+A later milestone adds a dedicated Control tab for searching records and managing the office. Its seven planned sub-tabs include Servers and History.
 
 | Sub-tab | Shows | Actions |
 | --- | --- | --- |
@@ -23,18 +23,14 @@ The session list and the attention list also stay beside the scene on the game s
 
 Usage rules are in [usage-and-cost.md](usage-and-cost.md); history storage in [storage.md](storage.md).
 
-## Rules
+## Planned interactions
 
 - **Linked with the game screen**: selecting a row highlights the matching character on the game screen, and clicking a character can jump to its row here.
 - **Same rules as the click panel**: control buttons, the "requesting" indicator, and duplicate prevention follow [click-panel-and-controls.md](click-panel-and-controls.md).
 - **Adapter status**: Settings shows each adapter as connected, disconnected, or not installed. Sessions of a disconnected adapter are shown as `unknown`.
 - **Shortcuts**: the menu-bar mini window and notifications open the Queue sub-tab directly. See [notifications.md](notifications.md).
 
-## Out of v1
-
-Servers, Schedule, and the controls column depend on post-v1 adapters and platform work; the tabs may exist as empty placeholders in v1.
-
-## Columns and their sources
+## Planned Sessions columns
 
 Every column in the Sessions table comes from a standard event field or from local storage; the control tab never reads agent logs directly.
 

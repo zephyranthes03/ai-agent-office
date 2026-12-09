@@ -8,7 +8,9 @@ Bug reports, feature ideas and requests for new agents are welcome as issues. Pl
 
 ## Character sets and room packs: welcome
 
-You can generate or draw your own character sets using the prompts and recipes in [docs/customizing.md](docs/customizing.md), or submit character and room packs:
+The app renders the bundled cut-out rigs in `packages/ui/art-preview`. To change the cast in your own copy, follow the prompts and recipes in [docs/customizing.md](docs/customizing.md).
+
+The app does not yet load Aseprite character packs or Tiled room packs at runtime. You can contribute packs now for the upcoming pack loader.
 
 1. Follow the formats in [docs/packs.md](docs/packs.md) and the schemas in `schemas/`. Put a character pack in `packs/characters/<id>/` and a room pack in `packs/rooms/<id>/`.
 2. Declare one of these licences in `manifest.json`: `CC0-1.0`, `CC-BY-4.0` or `MIT`.

@@ -30,17 +30,22 @@ export function badgeLifts(boxes: readonly BadgeBox[], occupied: readonly Bounds
 
 /** Stacks the shown markers of the buttons over the scene's colleagues (`targets`, by session) for the frame just drawn. */
 export function liftBadges(actors: readonly { id: string; anchorX: number; top: number; left: number; width: number; height: number }[], targets: ReadonlyMap<string, HTMLElement>): void {
-  const badges = new Map<string, HTMLElement>();
-  const boxes: BadgeBox[] = [];
+  const boxes: (BadgeBox & { badge: HTMLElement; previousLift: number })[] = [];
   for (const actor of actors) {
-    const badge = targets.get(actor.id)?.querySelector<HTMLElement>(".actor-badge");
+    const target = targets.get(actor.id);
+    if (!target || target.hidden) continue;
+    const badge = target.querySelector<HTMLElement>(".actor-badge");
     if (!badge || badge.hidden) continue;
-    badges.set(actor.id, badge);
     // Measure the CSS bubble's unlifted top, not the name-label anchor.
     // This also handles different marker heights and the phone's spacing.
     const previousLift = Number.parseFloat(badge.style.getPropertyValue("--lift")) || 0;
-    boxes.push({ id: actor.id, anchorX: actor.anchorX, anchorY: actor.top + badge.offsetTop - previousLift, width: badge.offsetWidth, height: badge.offsetHeight + 3 });
+    boxes.push({ badge, previousLift, id: actor.id, anchorX: actor.anchorX, anchorY: actor.top + badge.offsetTop - previousLift, width: badge.offsetWidth, height: badge.offsetHeight + 3 });
   }
+  if (!boxes.length) return;
   const occupied = actors.map(actor => ({ id: actor.id, left: actor.left, right: actor.left + actor.width, top: actor.top, bottom: actor.top + actor.height }));
-  for (const [id, lift] of badgeLifts(boxes, occupied)) badges.get(id)?.style.setProperty("--lift", `${lift}px`);
+  const lifts = badgeLifts(boxes, occupied);
+  for (const { id, badge, previousLift } of boxes) {
+    const next = lifts.get(id)!;
+    if (next !== previousLift) badge.style.setProperty("--lift", `${next}px`);
+  }
 }

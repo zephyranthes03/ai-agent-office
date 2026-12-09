@@ -6,8 +6,6 @@
 import { t } from "./i18n/index.ts";
 import type { BoardView, MonthView } from "./board.ts";
 
-export const MONTH_NAMES = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
-
 export const number = (value: number | null) => (value === null ? "—" : value.toLocaleString(t().locale));
 export const percent = (value: number | null) => (value === null ? "—" : `${value}%`);
 const clamp = (value: number | null) => Math.max(0, Math.min(100, value ?? 0));

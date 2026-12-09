@@ -1,6 +1,6 @@
 {
-  "name": "agent office",
-  "short_name": "agent office",
+  "name": "AI Agent Office",
+  "short_name": "AI Agent Office",
   "description": "Watch your coding agents' office and get notified when one needs you.",
   "start_url": "./",
   "scope": "./",

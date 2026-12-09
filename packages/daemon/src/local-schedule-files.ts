@@ -1,5 +1,6 @@
 // Bounded read-only scheduler files and metadata validation shared by provider readers.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import type { Stats } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const SCHEDULE_BYTES = 1024 * 1024;
@@ -37,7 +38,7 @@ export function failure(error: unknown): ReadFailure {
 }
 
 /** A bounded regular JSON file under an explicit provider home; never repairs or writes. */
-export function readScheduleJson(home: string, file: string, maxBytes = SCHEDULE_BYTES): ScheduleJsonRead {
+export function readScheduleJson(home: string, file: string, maxBytes = SCHEDULE_BYTES, onRead?: (stat: Stats) => void): ScheduleJsonRead {
   let fd: number | null = null;
   try {
     const path = checkedPath(home, file);
@@ -45,16 +46,24 @@ export function readScheduleJson(home: string, file: string, maxBytes = SCHEDULE
     const stat = fstatSync(fd);
     if (!stat.isFile()) reject("not_regular_file");
     if (stat.size > maxBytes) reject("file_too_large");
-    const bytes = Buffer.alloc(maxBytes + 1);
+    let bytes = Buffer.alloc(Math.min(stat.size, maxBytes) + 1);
     let length = 0;
     while (length < bytes.length) {
       const count = readSync(fd, bytes, length, bytes.length - length, length);
       if (count === 0) break;
       length += count;
+      if (length === bytes.length && length <= maxBytes) {
+        // The file grew after fstat. Keep the prefix and the extra byte that detects overflow.
+        const grown = Buffer.alloc(maxBytes + 1);
+        bytes.copy(grown);
+        bytes = grown;
+      }
     }
     if (length > maxBytes) reject("file_too_large");
     try {
-      return { outcome: "ok", value: JSON.parse(bytes.subarray(0, length).toString("utf8")) as unknown };
+      const value: unknown = JSON.parse(bytes.subarray(0, length).toString("utf8"));
+      onRead?.(stat);
+      return { outcome: "ok", value };
     } catch (error) {
       if (error instanceof SyntaxError) return { outcome: "unsupported", code: "invalid_json" };
       throw error;

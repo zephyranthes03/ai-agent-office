@@ -4,7 +4,7 @@
  <meta charset="utf-8">
  <meta name="viewport" content="width=device-width,initial-scale=1">
  <meta name="referrer" content="no-referrer">
- <title>agent office</title>
+ <title>AI Agent Office</title>
  <link rel="icon" href="data:,">
  <link rel="manifest" href="manifest.webmanifest">
  <link rel="apple-touch-icon" href="icons/icon-180.png">
@@ -15,11 +15,12 @@
 <body>
  <main class="app" id="app">
   <header class="topbar">
-   <span class="brand"><span class="brand-mark" aria-hidden="true">ao.</span><span>agent office<small data-i18n="tagline"></small></span></span>
+   <span class="brand"><span class="brand-mark" aria-hidden="true">ao.</span><span>AI Agent Office<small data-i18n="tagline"></small></span></span>
    <span class="space-label" id="connection" role="status"><i aria-hidden="true"></i><span id="connection-text"></span><span id="last-update" class="last-update" hidden></span></span>
    <span id="hook-warning" class="hook-warning" role="status" hidden></span>
    <span id="notify-warning" class="hook-warning notify-warning" role="status" hidden><span id="notify-warning-text"></span><button type="button" id="notify-settings" class="notify-action"></button><button type="button" id="notify-dismiss" class="notify-action"></button></span>
    <label class="language-choice"><span class="sr-only" data-i18n="language"></span><select id="language-choice"></select></label>
+   <button type="button" id="settings-button" class="quiet-button settings-button" aria-haspopup="dialog" aria-controls="settings-dialog" data-i18n-title="settingsOpen" hidden><svg class="settings-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4h6.5M13.5 4H14M2 8h1.5M8.5 8H14M2 12h7.5M14.5 12h-.5"/><circle cx="11" cy="4" r="2"/><circle cx="6" cy="8" r="2"/><circle cx="12" cy="12" r="2"/></svg><span data-i18n="settingsButton"></span></button>
   </header>
   <section class="summary-bar" data-i18n-aria-label="summary">
    <button type="button" class="summary-item needs" id="summary-needs" data-show="needs"><i class="dot needs" aria-hidden="true"></i><span data-i18n="needs"></span><strong id="count-needs">0</strong></button>
@@ -79,6 +80,8 @@
        <button type="button" data-home-filter="agent" data-value="" aria-pressed="true" data-i18n="all"></button>
        <button type="button" data-home-filter="agent" data-value="claude-code" aria-pressed="false">Claude Code</button>
        <button type="button" data-home-filter="agent" data-value="codex" aria-pressed="false">Codex</button>
+       <button type="button" data-home-filter="agent" data-value="opencode" aria-pressed="false">OpenCode</button>
+       <button type="button" data-home-filter="agent" data-value="pi" aria-pressed="false">pi</button>
       </div>
       <div class="filter-group" role="group" data-i18n-aria-label="leftWhen">
        <button type="button" data-home-filter="range" data-value="1h" aria-pressed="false" data-i18n="oneHour"></button>
@@ -142,5 +145,87 @@
   <footer><p data-i18n="footer"></p></footer>
  </main>
  <div id="sheet-backdrop" class="sheet-backdrop" hidden></div>
+ <dialog id="settings-dialog" class="record-dialog settings-dialog" aria-labelledby="settings-title" aria-describedby="settings-lead">
+  <form id="settings-form" class="settings-form" novalidate>
+   <div class="dialog-header">
+    <div>
+     <p class="record-kicker" data-i18n="settingsKicker"></p>
+     <h2 id="settings-title" data-i18n="settingsTitle"></h2>
+     <p id="settings-lead" data-i18n="settingsLead"></p>
+    </div>
+    <button type="button" id="settings-close" class="dialog-close" data-i18n-aria-label="settingsClose">×</button>
+   </div>
+   <fieldset class="settings-section">
+    <legend data-i18n="settingsAppearance"></legend>
+    <div class="setting-row">
+     <label for="setting-language" data-i18n="settingsLanguage"></label>
+     <select id="setting-language" aria-describedby="setting-language-help">
+      <option value="auto" data-i18n="settingsLanguageAuto"></option>
+      <option value="ko" id="setting-language-ko" lang="ko"></option>
+      <option value="en" id="setting-language-en" lang="en"></option>
+     </select>
+     <p id="setting-language-help" class="setting-help" data-i18n="settingsLanguageHelp"></p>
+    </div>
+    <div class="setting-row">
+     <label for="setting-cast" data-i18n="settingsCast"></label>
+     <select id="setting-cast" aria-describedby="setting-cast-help">
+      <option value="per-session" data-i18n="settingsCastSession"></option>
+      <option value="per-project" data-i18n="settingsCastProject"></option>
+      <option value="per-agent" data-i18n="settingsCastAgent"></option>
+     </select>
+     <p id="setting-cast-help" class="setting-help" data-i18n="settingsCastHelp"></p>
+    </div>
+    <div class="setting-row">
+     <label for="setting-labels" data-i18n="settingsLabels"></label>
+     <select id="setting-labels" aria-describedby="setting-labels-help">
+      <option value="needs-you" data-i18n="settingsLabelsNeeds"></option>
+      <option value="everyone" data-i18n="settingsLabelsEveryone"></option>
+      <option value="on-hover" data-i18n="settingsLabelsHover"></option>
+     </select>
+     <p id="setting-labels-help" class="setting-help" data-i18n="settingsLabelsHelp"></p>
+    </div>
+    <div class="setting-row setting-toggle">
+     <label for="setting-glow" data-i18n="settingsGlow"></label>
+     <input type="checkbox" id="setting-glow" role="switch" aria-describedby="setting-glow-help">
+     <p id="setting-glow-help" class="setting-help" data-i18n="settingsGlowHelp"></p>
+    </div>
+   </fieldset>
+   <fieldset class="settings-section">
+    <legend data-i18n="settingsNotifications"></legend>
+    <div class="setting-row">
+     <label for="setting-sound" data-i18n="settingsSound"></label>
+     <select id="setting-sound" aria-describedby="setting-sound-help">
+      <option value="chime" data-i18n="settingsSoundChime"></option>
+      <option value="animal" data-i18n="settingsSoundAnimal"></option>
+      <option value="off" data-i18n="settingsSoundOff"></option>
+     </select>
+     <p id="setting-sound-help" class="setting-help" data-i18n="settingsSoundHelp"></p>
+    </div>
+    <div class="setting-row setting-toggle">
+     <label for="setting-ready" data-i18n="settingsReady"></label>
+     <input type="checkbox" id="setting-ready" role="switch" aria-describedby="setting-ready-help">
+     <p id="setting-ready-help" class="setting-help" data-i18n="settingsReadyHelp"></p>
+    </div>
+   </fieldset>
+   <fieldset class="settings-section">
+    <legend data-i18n="settingsOffice"></legend>
+    <div class="setting-row">
+     <label for="setting-wander" data-i18n="settingsWander"></label>
+     <span class="setting-amount"><input type="number" id="setting-wander" min="0" max="3600" step="10" inputmode="numeric" aria-describedby="setting-wander-unit setting-wander-help"><span id="setting-wander-unit" data-i18n="settingsSeconds"></span></span>
+     <p id="setting-wander-help" class="setting-help" data-i18n="settingsWanderHelp"></p>
+    </div>
+    <div class="setting-row">
+     <label for="setting-away" data-i18n="settingsAway"></label>
+     <span class="setting-amount"><input type="number" id="setting-away" min="0" max="1440" step="1" inputmode="numeric" aria-describedby="setting-away-unit setting-away-help"><span id="setting-away-unit" data-i18n="settingsMinutes"></span></span>
+     <p id="setting-away-help" class="setting-help" data-i18n="settingsAwayHelp"></p>
+    </div>
+   </fieldset>
+   <div class="settings-actions">
+    <p id="settings-status" class="settings-status" role="status" aria-live="polite" data-state="idle"></p>
+    <button type="button" id="settings-cancel" class="quiet-button"></button>
+    <button type="submit" id="settings-save" class="settings-save" data-i18n="settingsSave"></button>
+   </div>
+  </form>
+ </dialog>
 </body>
 </html>

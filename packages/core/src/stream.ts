@@ -109,7 +109,32 @@ export type LabelsShow = "needs-you" | "everyone" | "on-hover";
 /** Minutes after which a needs-you marker grows stronger, and strongest; null never. */
 export type NeedsYouMarker = { stronger_after_min: number | null; strongest_after_min: number | null };
 /** What the screens need of the owner's settings, sent when a stream opens. */
-export type SceneSettings = { wander_after_s: number; cast: "per-session" | "per-agent" | "per-project"; species: Record<string, string>; board: BoardSettings; schedule: { bench_before_min: number; rest_after_min: number; time_zone: string }; labels: { show: LabelsShow }; needs_you_marker: NeedsYouMarker; needs_you_glow: boolean; language: UiLanguage; notification_sound: NotificationSound };
+export type SceneSettings = {
+  wander_after_s: number;
+  away_after_min: number;
+  cast: "per-session" | "per-agent" | "per-project";
+  species: Record<string, string>;
+  board: BoardSettings;
+  schedule: { bench_before_min: number; rest_after_min: number; time_zone: string };
+  labels: { show: LabelsShow };
+  needs_you_marker: NeedsYouMarker;
+  needs_you_glow: boolean;
+  language: UiLanguage;
+  notification_sound: NotificationSound;
+  notifications_ready: boolean;
+};
+
+/** Fields the owner or local UI can change through PATCH /v1/settings. */
+export type SettingsPatch = {
+  language?: UiLanguage;
+  cast?: SceneSettings["cast"];
+  notification_sound?: NotificationSound;
+  notifications_ready?: boolean;
+  labels_show?: LabelsShow;
+  needs_you_glow?: boolean;
+  wander_after_s?: number;
+  away_after_min?: number;
+};
 
 /** One local day's tokens and estimated cost for an agent, project and model (`GET /v1/usage`). */
 export type UsageDay = {

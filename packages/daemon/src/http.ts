@@ -2,7 +2,7 @@
 // fixed JSON replies, bounded request bodies, bounded server-sent event streams, and the built UI's
 // files with the page's security headers.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { UI_CSP, uiFile } from "./ui-files.ts";
+import { readUiFile, UI_CSP } from "./ui-files.ts";
 
 const BODY_MAX = 16 * 1024;
 const STREAMS_MAX = 16;
@@ -74,6 +74,10 @@ export function readBody(req: IncomingMessage): Promise<Body> {
 export function createStreams<Tag>() {
   const open = new Map<ServerResponse, Tag>();
   const write = (res: ServerResponse, text: string) => {
+    if (res.destroyed || res.writableEnded) {
+      open.delete(res);
+      return;
+    }
     if (res.writableLength > STREAM_BACKLOG_MAX) {
       open.delete(res);
       res.destroy();
@@ -93,6 +97,11 @@ export function createStreams<Tag>() {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff", connection: "keep-alive" });
       open.set(res, tag);
       req.on("close", () => open.delete(res));
+      res.on("close", () => open.delete(res));
+      res.on("error", () => {
+        open.delete(res);
+        res.destroy();
+      });
       write(res, first);
     },
     /** Sends to every stream; `text` may depend on the stream's tag. */
@@ -114,20 +123,25 @@ export function createStreams<Tag>() {
 }
 
 /** A file of the built UI, with the page's security headers (also served by the viewer listener). */
-export function serveUiFile(res: ServerResponse, root: string, path: string, method: string): void {
+export async function serveUiFile(req: IncomingMessage, res: ServerResponse, root: string, path: string, method: string): Promise<void> {
   if (method !== "GET" && method !== "HEAD") return send(res, 405, { error: "method_not_allowed" });
-  const file = uiFile(root, path);
+  const file = await readUiFile(root, path, req.headers["if-none-match"]);
   if ("missing" in file) return send(res, 404, { error: file.missing });
-  res.writeHead(200, {
+  const headers = {
     "content-type": file.type,
-    "content-length": file.body.length,
-    // Never a stale module after a rebuild: the files are local and small to send again.
-    "cache-control": "no-store",
+    "cache-control": "no-cache",
+    etag: file.etag,
     "x-content-type-options": "nosniff",
     "content-security-policy": UI_CSP,
     "referrer-policy": "no-referrer",
     "cross-origin-resource-policy": "same-origin",
     "x-frame-options": "DENY",
-  });
+  };
+  if ("notModified" in file) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  res.writeHead(200, { ...headers, "content-length": file.body.length });
   res.end(method === "HEAD" ? undefined : file.body);
 }

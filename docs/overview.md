@@ -5,7 +5,7 @@ read_when: You are new to the repository, or you need the canonical meaning of a
 
 # Overview
 
-A local, source-available tool that shows the sessions of several AI coding agents (Claude Code, Codex, later Hermes, OpenClaw and others) as a cute idle-game office, together with the utilities that make it worth keeping open all day: notifications when an agent needs you or has finished, usage and quota, and local server health.
+A local, open-source (MIT) tool that shows Claude Code, Codex, OpenCode and pi sessions as animal colleagues in an idle-game office. It also monitors OpenClaw and Hermes schedules and services, shows usage and quota, and notifies you when an agent needs you or finishes a turn.
 
 - **Game side**: the characters are round animal colleagues; a session is one character with its own species (eight animals; or one species per agent kind, a cat for Claude Code and an otter for Codex, with `scene.cast: per-agent`), and every session is in one office, with a list of every session beside it. A small board and a cabinet of monthly rewards hang on the office's side walls and open their records when clicked. Kinds of work become zones inside that office later, never separate rooms to switch between.
 - **Utility side**: who needs you (an approval or input wait, a failed turn, a session lost mid-turn) and who has finished and waits for the next instruction, how much subscription quota is left, and whether the local LLM server is alive, all at a glance. The screen is meant to be watched from the corner of the eye: the movement on the floor is background, and only those signals call you ([notifications.md](notifications.md)).
@@ -14,7 +14,7 @@ A local, source-available tool that shows the sessions of several AI coding agen
 - **Platform**: the core (daemon, standard events, adapters, web screen) is platform-neutral. Only process lookup, window focus, notifications, and sleep prevention are implemented per OS. The daemon can also run headless on a development server and be watched from a phone or tablet through a read-only viewer, with phone push as the notification channel (server mode, after the first release; [events.md](events.md)).
 - **Principle**: everything runs locally, only metadata is read (never conversation content), and nothing is sent outside unless you turn on phone push or the remote viewer.
 
-The first public version ships two agents (Claude Code and Codex), attention notifications, and one office.
+The public version tracks Claude Code, Codex, OpenCode and pi sessions in one office with eight bundled animal species. It also shows schedules and background services for OpenClaw and Hermes.
 
 
 
@@ -51,9 +51,8 @@ One conversation (session or process) is one character. The characters are round
 
 ## Screen at a glance
 
+The office has a waiting room, an arched weather window, a wall board and a rewards cabinet. Beside it, the session list has six tabs (Needs you, Working, Resting, Waiting room, All and Home) and expandable Usage and Schedule sections.
 
-
-Mockup caption: at the top, the lobby board with quota bars, an approval-wait badge, today's cost, and a notification ticker. Bottom left, the office room: a whiteboard listing sessions (session, project, state) with the approval-wait row highlighted, and four assigned desks with two cats, one dog, and one empty seat; the waiting cat has its hand raised. Right, the server-room status board (now planned as service equipment inside the office, after v1) with LLM server liveness, memory and GPU bars, and process liveness. The Claude quota bar in this mockup is out of v1 scope. The mockup predates the current cast and layout: the characters are round animals (cats for Claude Code, otters for Codex) and a waiting character keeps its place with a marker; the office is one space with a list of every session beside it (tabs Needs you, Finished and All, with search), which takes over the whiteboard's session list, and the lobby board above it is a summary row. Boards and the list are specified in [ui-boards-and-labels.md](ui-boards-and-labels.md).
 
 ## Glossary
 

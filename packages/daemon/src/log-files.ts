@@ -175,11 +175,12 @@ export function codexRollouts(codexHome: string, unlisted?: Unlisted): FoundFile
  * Claude Code transcripts, in the layout Claude Code writes them: `projects/<project>/<session>.jsonl`
  * and `projects/<project>/<session>/subagents/*.jsonl`. With `sessions`, only the files of those ids.
  */
-export function claudeTranscripts(claudeHome: string, sessions?: ReadonlySet<string>, unlisted?: Unlisted): FoundFile[] {
+export function claudeTranscripts(claudeHome: string, sessions?: ReadonlySet<string>, unlisted?: Unlisted, options: { includeSubagents?: boolean } = {}): FoundFile[] {
   const wanted = (id: string) => sessions === undefined || sessions.has(id);
   return subdirs(join(claudeHome, "projects"), /^[^.]/, unlisted).flatMap((project) => {
     const names = entries(project, unlisted);
     const transcripts = found(project, names, (name) => name.endsWith(".jsonl") && wanted(name.slice(0, -".jsonl".length)));
+    if (options.includeSubagents === false) return transcripts;
     const subagents = names.flatMap((entry) => {
       if (!entry.isDirectory() || !wanted(entry.name)) return [];
       return subdirs(join(project, entry.name), /^subagents$/, unlisted).flatMap((dir) => found(dir, entries(dir, unlisted), (name) => name.endsWith(".jsonl")));

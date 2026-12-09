@@ -4,7 +4,7 @@
 // inline, so text from a session can never run as code even if it reached the markup. The one
 // Trusted Types policy (`agent-office-sw`) lets the viewer register its own service worker and
 // nothing else; its notification sounds, its manifest and that worker come from this origin only.
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, join, sep } from "node:path";
 
 export const UI_CSP = [
@@ -38,14 +38,26 @@ const TYPES: Record<string, string> = {
 const SAFE_PATH = /^\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*(?:[A-Za-z0-9_-][A-Za-z0-9._-]*)?$/;
 const FILE_MAX = 16 * 1024 * 1024;
 
-export type UiFile = { type: string; body: Buffer } | { missing: "not_found" | "ui_not_built" };
+export type ReadUiFile =
+  | { type: string; etag: string; body: Buffer }
+  | { type: string; etag: string; notModified: true }
+  | { missing: "not_found" | "ui_not_built" };
 
-export function uiFile(root: string, path: string): UiFile {
+function matchesValidator(header: string | undefined, etag: string): boolean {
+  if (header === undefined) return false;
+  const strong = etag.slice(2);
+  return header.trim() === "*" || header.split(",").some((entry) => {
+    const tag = entry.trim();
+    return tag === etag || tag === strong;
+  });
+}
+
+export async function readUiFile(root: string, path: string, ifNoneMatch?: string): Promise<ReadUiFile> {
   // Segments may not start with a dot, which also rules out `..`.
   if (!SAFE_PATH.test(path)) return { missing: "not_found" };
   let base: string;
   try {
-    base = realpathSync(root);
+    base = await realpath(root);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { missing: "ui_not_built" };
     throw error;
@@ -53,16 +65,17 @@ export function uiFile(root: string, path: string): UiFile {
   const wanted = path.endsWith("/") ? `${path}index.html` : path;
   const type = TYPES[extname(wanted)];
   if (type === undefined) return { missing: "not_found" };
-  let real: string;
   try {
-    real = realpathSync(join(base, ...wanted.split("/").filter(Boolean)));
+    const real = await realpath(join(base, wanted));
+    if (!real.startsWith(base + sep)) return { missing: "not_found" };
+    const info = await stat(real);
+    if (!info.isFile() || info.size > FILE_MAX) return { missing: "not_found" };
+    const etag = `W/"${info.size.toString(16)}-${Math.trunc(info.mtimeMs).toString(16)}"`;
+    if (matchesValidator(ifNoneMatch, etag)) return { notModified: true, type, etag };
+    return { type, etag, body: await readFile(real) };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return { missing: "not_found" };
     throw error;
   }
-  if (!real.startsWith(base + sep)) return { missing: "not_found" };
-  const stat = statSync(real);
-  if (!stat.isFile() || stat.size > FILE_MAX) return { missing: "not_found" };
-  return { type, body: readFileSync(real) };
 }

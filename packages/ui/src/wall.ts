@@ -12,8 +12,8 @@ import type { Attention } from "./model.ts";
 import { NO_ATTENTION } from "./model.ts";
 import type { SceneStats } from "./scene.ts";
 import { COZY } from "./space.ts";
-import { mount, slots } from "./wall-mount.ts";
-import { awardArt, cancelledLine, chart, empty, h, metrics, MONTH_NAMES, monthIndex, note, number, pendingMark, percent, periodMonths, progress, rewardText, smallStamps, stamps } from "./wall-parts.ts";
+import { invalidateMountSize, mount, slots } from "./wall-mount.ts";
+import { awardArt, cancelledLine, chart, empty, h, metrics, monthIndex, note, number, pendingMark, percent, periodMonths, progress, rewardText, smallStamps, stamps } from "./wall-parts.ts";
 
 export type WallDeps = {
   stage: HTMLElement;
@@ -73,6 +73,32 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
   });
   const layer = h("div", { class: "office-wall", id: "office-wall", hidden: "" }, board, rewards);
   stage.querySelector(".actor-targets")?.before(layer);
+  let lastScene: SceneStats | null = null;
+  let faces: ReturnType<typeof slots> | undefined;
+  function place(stats: SceneStats): void {
+    const previous = lastScene;
+    lastScene = stats;
+    if (previous === null || previous.layout.left !== stats.layout.left || previous.layout.right !== stats.layout.right ||
+        previous.layout.height !== stats.layout.height || previous.wall !== stats.wall || previous.mount !== stats.mount) {
+      faces = undefined;
+    }
+    const hidden = !enabled || today === null || stats.art !== "ready" || stats.layout.transitioning;
+    if (layer.hidden !== hidden) layer.hidden = hidden;
+    if (hidden) return;
+    if (board.hidden === settings.show) board.hidden = !settings.show;
+    const rewardsHidden = settings.rewards === "none";
+    if (rewards.hidden !== rewardsHidden) rewards.hidden = rewardsHidden;
+    if (board.hidden && rewards.hidden) return;
+    faces ??= slots(stats.layout, stats);
+    if (!board.hidden) mount(board, faces.board, stats);
+    if (!rewards.hidden) mount(rewards, faces.rewards, stats);
+  }
+  const sizes = new ResizeObserver((entries) => {
+    for (const entry of entries) invalidateMountSize(entry.target);
+    if (lastScene !== null) place(lastScene);
+  });
+  sizes.observe(board, { box: "border-box" });
+  sizes.observe(rewards, { box: "border-box" });
   // The cozy v4 frames (the art run's flow-board-v4: a sage-framed paper board, a cream cabinet), laid
   // in once the private art is there: the board's cut out of its sheet as a picture of its own (the
   // style lays it as a border image, so its corners keep their shape at the board's width), the
@@ -132,15 +158,19 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     periodGroup.setAttribute("aria-label", t().wall.recordPeriod);
   });
   const boardDialog = dialog("board-dialog", "detail-dialog", boardKicker, boardTitle, periodControls);
+  const monthKicker = h("p", { class: "record-kicker" });
   const monthTitle = h("h2", { id: "month-dialog-title" });
-  const monthDialog = dialog("month-dialog", "detail-dialog", h("p", { class: "record-kicker" }, "A MOMENT TO REMEMBER"), monthTitle);
+  const monthDialog = dialog("month-dialog", "detail-dialog", monthKicker, monthTitle);
   const archiveYear = h("strong");
   const archiveButtons = (["month", "quarter"] as const).map((p) => h("button", { type: "button", "data-archive": p }));
   const archiveTitle = h("h2", { id: "archive-dialog-title" });
   const archiveLead = h("p");
   const archiveGroup = h("div", { class: "segmented", role: "group" }, ...archiveButtons);
-  const archiveDialog = dialog("archive-dialog", "archive-dialog", h("p", { class: "record-kicker" }, "THE LITTLE THINGS WE KEEP"), archiveTitle, archiveLead, h("div", { class: "archive-controls" }, archiveYear, archiveGroup));
+  const archiveKicker = h("p", { class: "record-kicker" });
+  const archiveDialog = dialog("archive-dialog", "archive-dialog", archiveKicker, archiveTitle, archiveLead, h("div", { class: "archive-controls" }, archiveYear, archiveGroup));
   label(() => {
+    monthKicker.textContent = t().wall.kickerMonth;
+    archiveKicker.textContent = t().wall.kickerArchive;
     for (const button of archiveButtons) button.textContent = button.dataset["archive"] === "month" ? t().wall.byMonth : t().wall.byQuarter;
     archiveTitle.textContent = t().wall.archiveTitle;
     archiveLead.textContent = t().wall.archiveLead;
@@ -154,7 +184,7 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     const words = t().wall;
     const v = view("month", today!.slice(0, 7));
     let heading = words.presets[settings.preset];
-    const periodText = settings.preset === "health" ? `${today!.slice(5, 7)}.${today!.slice(8, 10)} · TODAY` : words.boardPeriod(thisYear(), monthIndex(today!));
+    const periodText = settings.preset === "health" ? words.healthPeriod(today!.slice(5, 7), today!.slice(8, 10)) : words.boardPeriod(thisYear(), monthIndex(today!));
     let body: Node[];
     if (settings.preset === "health") {
       body = v.today.observed
@@ -249,7 +279,7 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     periodControls.hidden = health;
     if (health) {
       const v = view("month", today!.slice(0, 7));
-      boardKicker.textContent = "TODAY, AT A GLANCE";
+      boardKicker.textContent = words.kickerHealth;
       boardTitle.textContent = words.healthTitle;
       boardDialog.body.replaceChildren(
         ...(v.today.observed
@@ -266,7 +296,7 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     }
     const m = month!;
     const v = view(period, m);
-    boardKicker.textContent = v.isQuarter ? "THREE MONTHS TOGETHER" : `${MONTH_NAMES[monthIndex(m)]} JOURNAL`;
+    boardKicker.textContent = v.isQuarter ? words.kickerQuarter : words.kickerJournal(monthIndex(m));
     boardTitle.textContent = `${v.title} · ${settings.preset === "rhythm" ? words.rhythm : words.progressTitle}`;
     periodLabel.textContent = v.title;
     for (const button of periodButtons) button.setAttribute("aria-pressed", String(button.dataset["period"] === period));
@@ -383,6 +413,8 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     today = record.today;
     records.set(record.year, record);
     render();
+    // The first record may arrive after the empty or paused scene has stopped drawing.
+    if (lastScene !== null) place(lastScene);
   }
   function refresh(): void {
     clearTimeout(refreshTimer);
@@ -395,12 +427,13 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
   return {
     enable(on) {
       enabled = on;
-      if (!on) layer.hidden = true;
+      if (lastScene !== null) place(lastScene);
       refresh();
     },
     setSettings(next) {
       settings = next;
       known = true;
+      if (lastScene !== null) place(lastScene);
       refresh();
     },
     setAttention(next) {
@@ -416,16 +449,7 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
         }, 2000);
       }
     },
-    place(stats) {
-      const hidden = !enabled || today === null || stats.art !== "ready" || stats.layout.transitioning;
-      layer.hidden = hidden;
-      if (hidden) return;
-      board.hidden = !settings.show;
-      rewards.hidden = settings.rewards === "none";
-      const walls = slots(stats.layout, stats);
-      if (settings.show) mount(board, walls.board, stats);
-      if (settings.rewards !== "none") mount(rewards, walls.rewards, stats);
-    },
+    place,
     refresh,
     relabel() {
       for (const apply of labels) apply();
@@ -435,6 +459,8 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     dialogOpen: () => dialogs.some((d) => d.open),
     destroy() {
       clearTimeout(refreshTimer);
+      sizes.disconnect();
+      lastScene = null;
       layer.remove();
       for (const d of dialogs) d.remove();
     },

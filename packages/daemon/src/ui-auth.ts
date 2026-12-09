@@ -4,8 +4,8 @@
 // the page in the URL fragment; the page trades the code for a UI token once. Neither `Sec-Fetch-Site`
 // nor the request's origin is taken as proof: anything on this machine can send those.
 //
-// The UI token reads what the hook token reads (sessions, attention, the stream, usage) and
-// nothing else: it can neither post hooks or events nor ask for launch codes.
+// UI tokens allow reads and local UI actions (notes, dismiss, open session and session/service
+// lifecycle controls). /v1/ui/launch, /v1/viewer/*, /v1/hook/* and /v1/events require the owner token.
 import { createHash, randomBytes } from "node:crypto";
 
 export const LAUNCH_TTL_MS = 60_000;

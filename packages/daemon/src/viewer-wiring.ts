@@ -60,7 +60,7 @@ export function wireViewer(deps: {
           version: pkg.version,
           log,
           notes,
-          settings: sceneSettings(config),
+          settings: () => sceneSettings(config),
           push: {
             publicKey: () => push!.publicKey(),
             subscribed: (device) => store.pushSubscriptions().some((row) => row.device_id === device),

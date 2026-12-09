@@ -28,6 +28,8 @@ export type PreviewDeps = {
 export function createPreview({ state, enabled, now, actors, targets }: PreviewDeps) {
   let shownId: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastLeft: number | undefined;
+  let lastTop: number | undefined;
 
   function show(id: string): void {
     const { office, selectedId } = state();
@@ -61,16 +63,25 @@ export function createPreview({ state, enabled, now, actors, targets }: PreviewD
   function place(): void {
     const box = actors()?.find((actor) => actor.id === shownId);
     const card = byId("preview-card");
-    const stage = byId("stage");
-    if (box === undefined) {
-      // A row's preview without a character in view sits at the top of the stage.
-      card.style.left = "12px";
-      card.style.top = "48px";
-      return;
+    // A row's preview without a character in view sits at the top of the stage.
+    let left = 12;
+    let top = 48;
+    if (box !== undefined) {
+      const stage = byId("stage");
+      const width = card.offsetWidth;
+      const height = card.offsetHeight;
+      left = Math.max(8, Math.min(box.anchorX - width / 2, stage.clientWidth - width - 8));
+      const above = box.anchorY - height - 12;
+      top = above >= 10 ? above : Math.min(box.top + box.height + 12, stage.clientHeight - height - 8);
     }
-    card.style.left = `${Math.max(8, Math.min(box.anchorX - card.offsetWidth / 2, stage.clientWidth - card.offsetWidth - 8))}px`;
-    const above = box.anchorY - card.offsetHeight - 12;
-    card.style.top = `${above >= 10 ? above : Math.min(box.top + box.height + 12, stage.clientHeight - card.offsetHeight - 8)}px`;
+    if (left !== lastLeft) {
+      card.style.left = `${left}px`;
+      lastLeft = left;
+    }
+    if (top !== lastTop) {
+      card.style.top = `${top}px`;
+      lastTop = top;
+    }
   }
 
   return {

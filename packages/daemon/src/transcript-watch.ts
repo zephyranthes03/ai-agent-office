@@ -28,7 +28,8 @@ export class TranscriptWatch {
     for (const id of this.read.keys()) if (!wanted.has(id)) this.read.delete(id);
     const out = new Map<string, TranscriptFacts>();
     if (wanted.size === 0) return out;
-    for (const { file, size, mtimeMs } of claudeTranscripts(this.claudeHome, wanted, (code) => this.log(`transcript_folder_unreadable ${code}`))) {
+    const files = claudeTranscripts(this.claudeHome, wanted, (code) => this.log(`transcript_folder_unreadable ${code}`), { includeSubagents: false });
+    for (const { file, size, mtimeMs } of files) {
       const session = basename(file, ".jsonl");
       if (!wanted.has(session)) continue;
       let entry = this.read.get(session);

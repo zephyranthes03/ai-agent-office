@@ -190,7 +190,7 @@ export function notificationForViewer(notification: Notification, level: ViewerD
 }
 
 /** Routes of the main API that change something: the viewer answers 405, never 404, so it is clear they exist elsewhere. */
-const MAIN_WRITES = [/^\/v1\/services\/[^/]+\/controls\/[^/]+$/, /^\/v1\/hook\/[^/]+$/, /^\/v1\/events$/, /^\/v1\/ui\/(launch|session)$/, /^\/v1\/sessions\/[^/]+\/(open|note|dismiss)$/, /^\/v1\/sessions\/[^/]+\/controls\/[^/]+$/, /^\/v1\/controls(\/start)?$/, /^\/v1\/viewer\//];
+const MAIN_WRITES = [/^\/v1\/settings$/, /^\/v1\/services\/[^/]+\/controls\/[^/]+$/, /^\/v1\/hook\/[^/]+$/, /^\/v1\/events$/, /^\/v1\/ui\/(launch|session)$/, /^\/v1\/sessions\/[^/]+\/(open|note|dismiss)$/, /^\/v1\/sessions\/[^/]+\/controls\/[^/]+$/, /^\/v1\/controls(\/start)?$/, /^\/v1\/viewer\//];
 
 export type ViewerDeps = {
   address: ViewerAddress;
@@ -208,7 +208,7 @@ export type ViewerDeps = {
   version: string;
   log: (line: string) => void;
   notes: Notes;
-  settings: SceneSettings;
+  settings: () => SceneSettings;
   /** Web push: the key devices subscribe with, and their subscriptions (stored per device). */
   push: { publicKey: () => string; subscribed: (device: string) => boolean; put: (device: string, target: { endpoint: string; p256dh: string; auth: string }) => void; remove: (device: string) => void };
 };
@@ -232,7 +232,7 @@ export function createViewerApi(deps: ViewerDeps) {
     const method = req.method ?? "GET";
     // Tells the page it is the viewer (pair with a code, no actions); nothing secret.
     if (path === "/mode.json") return method === "GET" ? send(res, 200, { mode: "viewer" }) : send(res, 405, { error: "method_not_allowed" });
-    if (!path.startsWith("/v1/")) return serveUiFile(res, deps.uiRoot, path, method);
+    if (!path.startsWith("/v1/")) return await serveUiFile(req, res, deps.uiRoot, path, method);
     if (path === "/v1/pair") {
       if (method !== "POST") return send(res, 405, { error: "method_not_allowed" });
       const body = await readBody(req);
@@ -275,7 +275,7 @@ export function createViewerApi(deps: ViewerDeps) {
     if (path === "/v1/stream") {
       const sessions = deps.sessions().map((event) => sessionForViewer(event, deps.level));
       // One device cannot take every stream slot from the others.
-      return streams.open(req, res, device, sseEvent("sessions", sessions) + sseEvent("attention", deps.attention()) + sseEvent("notes", deps.notes.forViewer(deps.level === "full")) + sseEvent("settings", deps.settings), 4);
+      return streams.open(req, res, device, sseEvent("sessions", sessions) + sseEvent("attention", deps.attention()) + sseEvent("notes", deps.notes.forViewer(deps.level === "full")) + sseEvent("settings", deps.settings()), 4);
     }
     return send(res, 404, { error: "not_found" });
   }
@@ -301,6 +301,9 @@ export function createViewerApi(deps: ViewerDeps) {
     },
     broadcastNotes(): void {
       streams.send(sseEvent("notes", deps.notes.forViewer(deps.level === "full")));
+    },
+    broadcastSettings(settings: SceneSettings): void {
+      streams.send(sseEvent("settings", settings));
     },
     /** Ends a revoked device's streams. */
     drop(device: string): void {

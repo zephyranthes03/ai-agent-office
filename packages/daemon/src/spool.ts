@@ -12,17 +12,32 @@ const DRAINING = /^([a-z0-9][a-z0-9-]{0,63})\.jsonl(\.1)?\.draining-(\d+)$/;
 /** Hooks rotate at 5 MiB; a drained file larger than this was not written by them. */
 const DRAIN_MAX = 16 * 1024 * 1024;
 
-/** Moves the live spool files aside for a later drain. */
-export function rotateSpool(dir: string, nowMs: number): void {
+/** Moves the live spool files aside for a later drain and returns how many moved. */
+export function rotateSpool(dir: string, nowMs: number): number {
+  let rotated = 0;
   for (const name of readdirSync(dir)) {
     if (!LIVE.test(name)) continue;
     try {
       renameSync(join(dir, name), join(dir, `${name}.draining-${nowMs}`));
+      rotated++;
     } catch (error) {
       // A hook rotating `.jsonl` to `.1` at the same moment can make the name vanish; the next pass sees it.
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
+  return rotated;
+}
+
+/** Time until every pending drain has had its grace period, including drains left by a previous daemon. */
+export function pendingDrainWaitMs(dir: string, nowMs: number, graceMs: number): number {
+  let waitMs = 0;
+  for (const name of readdirSync(dir)) {
+    const match = DRAINING.exec(name);
+    if (!match) continue;
+    const remaining = Math.min(graceMs, graceMs - (nowMs - Number(match[3])));
+    if (remaining > waitMs) waitMs = remaining;
+  }
+  return waitMs;
 }
 
 export type Drain = { file: string; agent: string; lines: unknown[]; badLines: number };

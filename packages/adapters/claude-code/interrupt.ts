@@ -2,6 +2,7 @@
 // Claude Code writes a `user` line whose only content is one of two fixed markers. Pure: text in,
 // the time of that line out. A line's message is compared with the markers and nothing else is
 // kept; a line that only mentions a marker (in its text, a tool result, a string body) is not one.
+import { newestJsonlObjects } from "./transcript-meta.ts";
 
 /** The texts Claude Code writes on Esc: a turn interrupted, and a tool or a request interrupted. */
 export const INTERRUPT_MARKERS: readonly string[] = ["[Request interrupted by user]", "[Request interrupted by user for tool use]"];
@@ -18,19 +19,7 @@ const isMarker = (content: unknown): boolean => {
  * first line of a tail read and lines of other shapes are skipped.
  */
 export function interruptedAt(content: string): string | null {
-  const lines = content.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!;
-    if (!line.includes('"user"')) continue;
-    let value: unknown;
-    try {
-      value = JSON.parse(line);
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      continue;
-    }
-    if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
-    const record = value as Record<string, unknown>;
+  for (const record of newestJsonlObjects(content, '"user"')) {
     if (record["type"] !== "user") continue;
     const message = record["message"] as Record<string, unknown> | null | undefined;
     const at = record["timestamp"];

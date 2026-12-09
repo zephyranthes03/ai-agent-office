@@ -196,11 +196,19 @@ export type TrackerDeps = {
 export class AttentionTracker {
   private readonly rows = new Map<string, HistoryRow[]>();
   private readonly deps: TrackerDeps;
+  private awayAfterS: number;
   private last: string | null = null;
   private lastList: Attention | null = null;
 
   constructor(deps: TrackerDeps) {
     this.deps = deps;
+    this.awayAfterS = deps.awayAfterS ?? 0;
+  }
+
+  setAwayAfterS(seconds: number): void {
+    if (seconds === this.awayAfterS) return;
+    this.awayAfterS = seconds;
+    this.lastList = null;
   }
 
   /** Forgets the rows read for these sessions (for every session after a replay), so they are read again. */
@@ -212,7 +220,7 @@ export class AttentionTracker {
   current(): Attention {
     const snapshots = this.deps.snapshots();
     for (const id of this.rows.keys()) if (!Object.hasOwn(snapshots, id)) this.rows.delete(id);
-    const list = deriveAttention(snapshots, (id) => this.historyOf(id), this.deps.longTurnS, new Date(this.deps.now()).toISOString(), this.deps.awayAfterS ?? 0, this.deps.internal?.() ?? new Set());
+    const list = deriveAttention(snapshots, (id) => this.historyOf(id), this.deps.longTurnS, new Date(this.deps.now()).toISOString(), this.awayAfterS, this.deps.internal?.() ?? new Set());
     return withExtraNeeds(list, this.deps.extra?.() ?? []);
   }
 

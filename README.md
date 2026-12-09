@@ -4,6 +4,8 @@
 
 A local idle-game office for your AI coding agents. Each session is a round animal colleague (otter, cat, bird, dog, rabbit, fox, panda or hedgehog — one per session, per project or per agent kind) sharing a single cozy office that grows by wings as more sessions start, with a waiting room below, weather outside the arched window that reflects how the office is doing, a wall board of how the month's turns went, and a cabinet of monthly rewards.
 
+![AI Agent Office — local office scene with animal colleagues, window weather, monthly wall board, and live status side panel](docs/images/office-overview.png)
+
 Underneath the calm screen is an ambient status board you can keep open all day:
 
 - **Attention signals & clickable notifications**: who needs you right now (an approval or input wait, a failed turn, a session lost mid-turn, or a missed scheduled run) and who has finished a turn (counting background subprocesses whole), with a chime or the colleague's animal cry. Clicking a session or notification brings its terminal tab, tmux pane, VS Code window or desktop app conversation forward, or reopens an ended session.
@@ -11,7 +13,11 @@ Underneath the calm screen is an ambient status board you can keep open all day:
 - **Schedules & background services**: read-only schedule tracking across Codex, Claude Desktop (Code/Cowork), OpenClaw, Hermes and OpenCode, with one-confirmation start/stop/restart for background gateways and servers.
 - **Remote phone & tablet viewer**: optional read-only Wi-Fi / Tailscale viewer (`--viewer`) with 8-character device pairing and encrypted Web Push alerts (RFC 8291 + VAPID).
 
-Supported agents: **Claude Code**, **Codex**, **OpenCode** and **pi** (plus **OpenClaw** and **Hermes** schedule/service monitoring, and `agent-office emit` for any script or cron job). Runs as an Electron desktop app and in any browser at `127.0.0.1` (Node 22.18+).
+The office tracks **Claude Code**, **Codex**, **OpenCode** and **pi** sessions, monitors **OpenClaw** and **Hermes** schedules and services, and accepts `agent-office emit` from scripts and cron jobs. It requires Node 22.18 or later.
+
+- **macOS** supports the full Electron desktop experience, including hooks, process liveness, click-to-open sessions, background service controls and the tray count.
+- **Linux** supports hooks, process liveness, the headless daemon and the browser UI at `127.0.0.1`. Focusing or reopening a session and controlling background services currently require macOS.
+- **Windows** hook installation and process and desktop integrations are not implemented yet.
 
 ## Quickstart
 
@@ -26,10 +32,10 @@ node packages/cli/bin/agent-office.mjs install-hooks codex
 node packages/cli/bin/agent-office.mjs install-hooks opencode
 node packages/cli/bin/agent-office.mjs install-hooks pi
 
-# 3A. Run the desktop app (macOS / Linux / Windows; builds UI and starts or joins the daemon)
+# 3A. On macOS, run the desktop app (builds the UI and starts or joins the daemon)
 npm run app
 
-# 3B. Or run the headless daemon + browser UI
+# 3B. On Linux or macOS, run the headless daemon and browser UI
 npm run build:ui
 npm run daemon
 # In another terminal, print a one-time launch link for your browser:
