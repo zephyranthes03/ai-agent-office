@@ -195,12 +195,13 @@ def synthesize():
                  breath=.065, nasal=.12, vibrato=.025, flutter=.10, seed=70), .008)
     calls["panda"] = x
 
-    # Hedgehog: three dry little snuffles with tiny squeaky voiced centers.
-    x = blank(.86)
-    for index, (start, dur, pitch) in enumerate([(.008, .19, 900), (.27, .20, 790), (.56, .25, 680)]):
-        add(x, sniff(dur, 1850 - index * 170, 80 + index, 1.5), start)
-        add(x, voice(dur, [(0, pitch), (.25, pitch * 1.13), (1, pitch * .77)],
-                     vowel(1800, 3000), breath=.1, vibrato=.03, seed=85 + index), start, .16)
+    # Chinchilla. Two quiet, closely spaced rounded peeps with a settling tail.
+    # Keep the same sound key as the saved character selection.
+    x = blank(.68)
+    add(x, voice(.18, [(0, 920), (.38, 1210), (1, 940)], vowel(1490, 2650),
+                 breath=.07, vibrato=.012, seed=81), .008, .82)
+    add(x, voice(.36, [(0, 820), (.24, 1010), (.72, 705), (1, 610)],
+                 vowel(1140, 2450), breath=.075, vibrato=.016, flutter=.04, seed=82), .244)
     calls["hedgehog"] = x
 
     # Chime: an original warm wooden/glass pair a perfect fourth apart.
@@ -226,7 +227,7 @@ DESCRIPTIONS = {
     "rabbit": ("토끼", "🐇", "킁·킁·뿝", "Two airy filtered sniffs then one soft rounded voiced pup; an imagined cartoon call.", "조용한 동물이라 코 킁킁 뒤 작은 뿝을 상상해 제작. 실제 울음 재현 아님."),
     "fox": ("여우", "🦊", "이웁?", "One rising nasal questioning yip with an airy tail, no fox scream.", "여우의 비명 대신 살짝 올려 부르는 한 번의 이웁. 수달의 두 박자와 구분."),
     "panda": ("판다", "🐼", "므으", "One low warm cub-like murmur/bleat, gently wavering with broad low formants.", "낮고 포근한 아기 동물의 므으. 한 번 길게 울려 강아지와 구분."),
-    "hedgehog": ("고슴도치", "🦔", "프·프·찍", "Three textured snuffles with descending tiny voiced centers; an imagined cartoon call.", "세 번의 마른 콧소리와 작은 찍. 토끼보다 촘촘하고 까슬한 질감."),
+    "hedgehog": ("친칠라", "🐭", "삐·유우", "Two soft cartoon chinchilla peeps, the second longer and falling.", "작고 둥근 두 음으로 시작해 두 번째 소리가 부드럽게 내려간다."),
     "chime": ("일반 알림음", "🔔", "동·딩", "Original two-note warm mallet chime at 392 and 523.25 Hz with fast-decaying upper partials.", "동물과 다른 따뜻한 두 음. 기존 OS 알림 샘플을 사용하지 않음."),
 }
 

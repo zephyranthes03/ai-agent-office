@@ -1,8 +1,9 @@
 // The launcher that `agent-office install-hooks` writes at a fixed path, and the checks before it:
 // what an agent's hook settings or reporter file name, whichever form the agent takes.
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { pathsFor, writeAtomic } from "@agent-office/daemon";
+import type { Paths } from "@agent-office/daemon";
 
 /** Everything the installer takes from the machine, so tests can give it a home of their own. */
 export type InstallContext = {
@@ -96,19 +97,34 @@ function nodeTooOld(version: string): boolean {
 const hasControl = (text: string): boolean => Array.from(text).some((ch) => (ch.codePointAt(0) ?? 0) < 32 || ch === "\u007f");
 
 /**
- * Why someone other than the user could change what a folder of ours holds (its owner, write
- * bits, a symbolic link in its place); null when only the user can. Missing folders pass.
+ * Only the owner may change our folders. The home and logs must also deny group and other
+ * access, as it must for the daemon and hook. Missing folders are created after confirmation.
  */
-function folderProblem(dir: string, uid: number): string | null {
+function folderProblem(dir: string, uid: number, privateDir = false): string | null {
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (stat === undefined) return null;
   if (stat.isSymbolicLink() || !stat.isDirectory()) return `${dir} is not a plain folder`;
   if (stat.uid !== uid) return `${dir} belongs to another user`;
-  if ((stat.mode & 0o022) !== 0) return `${dir} can be changed by other users (mode ${(stat.mode & 0o777).toString(8)})`;
+  if ((stat.mode & (privateDir ? 0o077 : 0o022)) !== 0) {
+    const risk = (stat.mode & 0o022) !== 0 ? "changed" : "read";
+    const argument = /["$!`\\]/.test(dir) ? quote(dir) : `"${dir}"`;
+    return `${dir} can be ${risk} by other users (mode ${(stat.mode & 0o777).toString(8)}); run: chmod 700 ${argument}`;
+  }
   const parent = statSync(dirname(dir));
   // A folder anyone may write to lets anyone rename ours away, unless it is sticky (/tmp).
   if ((parent.mode & 0o002) !== 0 && (parent.mode & 0o1000) === 0) return `${dirname(dir)} can be changed by anyone`;
   return null;
+}
+
+function launcherFolderProblem(paths: Paths, uid: number): string | null {
+  return folderProblem(resolve(paths.home), uid, true) ?? folderProblem(paths.bin, uid) ?? folderProblem(paths.logs, uid, true);
+}
+
+/** Only filesystem errors are installation problems. Never print file contents or a stack trace. */
+export function installReadProblem(error: unknown, fallback: string): { problem: string } {
+  const failure = error as NodeJS.ErrnoException;
+  if (typeof failure?.errno !== "number" || !failure.code) throw error;
+  return { problem: `could not read ${failure.path ?? fallback} (${failure.code}); nothing was changed` };
 }
 
 /** Why someone other than the user or root could change a program the launcher runs, or its folder; null when nobody can. */
@@ -136,22 +152,28 @@ export function planLauncher(action: "install" | "uninstall", ctx: InstallContex
     if (!isAbsolute(path) || hasControl(path)) return { problem: `${JSON.stringify(path)} is not a plain absolute path (set AGENT_OFFICE_HOME to one)` };
   }
   if (ctx.hookEntry.includes(`${sep}node_modules${sep}`)) return { problem: `the hook program ${ctx.hookEntry} is inside node_modules, where Node does not run TypeScript; run this from a checkout` };
-  const problem = agentProblem(launcher) ?? programProblem(ctx.nodePath, ctx.uid) ?? programProblem(ctx.hookEntry, ctx.uid) ?? folderProblem(paths.home, ctx.uid) ?? folderProblem(paths.bin, ctx.uid);
-  if (problem !== null) return { problem };
-  const existing = lstatSync(launcher, { throwIfNoEntry: false });
-  if (existing !== undefined && !existing.isFile()) return { problem: `${launcher} is not a file` };
-  const script = launcherScript(ctx.nodePath, ctx.hookEntry, paths.home);
-  const state = !existsSync(launcher) ? "new" : readFileSync(launcher, "utf8") === script && (statSync(launcher).mode & 0o777) === 0o700 ? "unchanged" : "updated";
-  return { launcher, script, state };
+  try {
+    const problem = agentProblem(launcher) ?? programProblem(ctx.nodePath, ctx.uid) ?? programProblem(ctx.hookEntry, ctx.uid) ?? launcherFolderProblem(paths, ctx.uid);
+    if (problem !== null) return { problem };
+    const existing = lstatSync(launcher, { throwIfNoEntry: false });
+    if (existing !== undefined && !existing.isFile()) return { problem: `${launcher} is not a file` };
+    const script = launcherScript(ctx.nodePath, ctx.hookEntry, paths.home);
+    const state = !existing ? "new" : readFileSync(launcher, "utf8") === script && (existing.mode & 0o777) === 0o700 ? "unchanged" : "updated";
+    return { launcher, script, state };
+  } catch (error) {
+    return installReadProblem(error, launcher);
+  }
 }
 
 /** Writes a launcher that changes; the reason when its folders stopped being safe since the plan. */
 export function writeLauncher(plan: LauncherPlan, ctx: InstallContext): string | null {
-  if (plan.script === null || plan.state === "unchanged") return null;
+  if (plan.script === null) return null;
   const paths = pathsFor(ctx.officeHome);
+  const before = launcherFolderProblem(paths, ctx.uid);
+  if (before !== null || plan.state === "unchanged") return before;
   // logs/ too, where the launcher leaves its one sign of trouble.
   for (const dir of [paths.bin, paths.logs]) mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const problem = folderProblem(paths.home, ctx.uid) ?? folderProblem(paths.bin, ctx.uid);
+  const problem = launcherFolderProblem(paths, ctx.uid);
   if (problem !== null) return problem;
   writeAtomic(plan.launcher, plan.script, 0o700);
   return null;

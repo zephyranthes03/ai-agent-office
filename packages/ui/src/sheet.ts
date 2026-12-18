@@ -24,11 +24,12 @@ export function syncSheet(open: boolean, phone: boolean): void {
   }
 }
 
-/** Tab past the open sheet's last button comes back to its first, Shift+Tab before the first goes to the last. */
+/** Cycle between visible controls, including the summary when the editor is closed. */
 export function keepFocusInSheet(key: KeyboardEvent): void {
-  const buttons = [...byId("detail-panel").querySelectorAll<HTMLButtonElement>("button")];
-  const first = buttons[0];
-  const last = buttons.at(-1);
+  const fields = byId("detail-panel").querySelectorAll<HTMLElement>("button, input, select, summary");
+  const visible = [...fields].filter(field => !field.matches(":disabled, details:not([open]) :not(summary)") && field.getClientRects().length > 0);
+  const first = visible[0];
+  const last = visible.at(-1);
   if (key.shiftKey && document.activeElement === first) {
     key.preventDefault();
     last?.focus();

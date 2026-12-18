@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "agent": "claude-duet",
+  "session": "design-review",
+  "state": "waiting_user",
+  "waiting_on": { "reason": "input" },
+  "ts": "2026-12-13T12:00:00Z",
+  "brief": {
+    "id": "review-1",
+    "headline": "Design review",
+    "text": "Draft ready.\nChoose a layout.",
+    "choices": [{ "id": "grid", "label": "Grid" }, { "id": "list", "label": "List" }],
+    "open_url": "aibo://review/1",
+    "task": { "agent": "codex", "cwd": "/work/demo", "prompt": "Check the layout." }
+  }
+}

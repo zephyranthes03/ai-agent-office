@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "width": 1344,
+  "height": 756,
+  "coordinateSystem": "Source image pixels, origin top left, +y down. Rectangles and slices are half-open. normalizedAnchors = (point - rect origin) / rect size. Separate layers use rect-local pixels.",
+  "cropPolicy": "solidBounds encloses alpha >= 16. rect adds 8 px. connectedAlphaPixels counts the largest 4-connected component at 16. alphaPixels includes multipart items.",
+  "frames": {
+    "sage": {
+      "rect": {
+        "x": 64,
+        "y": 76,
+        "width": 374,
+        "height": 273
+      },
+      "solidBounds": {
+        "x": 72,
+        "y": 84,
+        "width": 358,
+        "height": 257
+      },
+      "connectedAlphaPixels": 90863,
+      "alphaPixels": 90863,
+      "ninePatchInsets": {
+        "left": 32,
+        "right": 32,
+        "top": 32,
+        "bottom": 32
+      }
+    },
+    "warm-oat": {
+      "rect": {
+        "x": 486,
+        "y": 76,
+        "width": 373,
+        "height": 273
+      },
+      "solidBounds": {
+        "x": 494,
+        "y": 84,
+        "width": 357,
+        "height": 257
+      },
+      "connectedAlphaPixels": 90892,
+      "alphaPixels": 90892,
+      "ninePatchInsets": {
+        "left": 32,
+        "right": 32,
+        "top": 32,
+        "bottom": 32
+      }
+    },
+    "soft-blue": {
+      "rect": {
+        "x": 906,
+        "y": 76,
+        "width": 374,
+        "height": 273
+      },
+      "solidBounds": {
+        "x": 914,
+        "y": 84,
+        "width": 358,
+        "height": 257
+      },
+      "connectedAlphaPixels": 90729,
+      "alphaPixels": 90729,
+      "ninePatchInsets": {
+        "left": 32,
+        "right": 32,
+        "top": 32,
+        "bottom": 32
+      }
+    },
+    "sand": {
+      "rect": {
+        "x": 270,
+        "y": 410,
+        "width": 374,
+        "height": 273
+      },
+      "solidBounds": {
+        "x": 278,
+        "y": 418,
+        "width": 358,
+        "height": 257
+      },
+      "connectedAlphaPixels": 90968,
+      "alphaPixels": 90968,
+      "ninePatchInsets": {
+        "left": 32,
+        "right": 32,
+        "top": 32,
+        "bottom": 32
+      }
+    },
+    "terracotta-check": {
+      "rect": {
+        "x": 700,
+        "y": 410,
+        "width": 374,
+        "height": 273
+      },
+      "solidBounds": {
+        "x": 708,
+        "y": 418,
+        "width": 358,
+        "height": 257
+      },
+      "connectedAlphaPixels": 90967,
+      "alphaPixels": 90967,
+      "ninePatchInsets": {
+        "left": 32,
+        "right": 32,
+        "top": 32,
+        "bottom": 32
+      }
+    }
+  },
+  "image": "rugs-v5.png",
+  "insetPolicy": "Measured inward from padded rect. Insets retain stitch and corner radius."
+}

@@ -1,26 +1,50 @@
-// Ingest: hook envelopes and standard events → signals → the timeline (reducer with the reorder
-// window) → SQLite → change notifications. Everything that enters is validated against the
-// published schemas first. The `meta` an envelope carries is dropped (it exists for replay fixtures),
-// so a forged envelope cannot set a session's origin; the daemon reads it itself, from the transcript
-// the hook names, while a Claude Code session's origin is still open (envelope-meta.ts). Diagnostics
-// name codes and rule paths, never input.
+// Validate envelopes and events before reducing, persisting and broadcasting them.
+// Only the daemon supplies envelope meta (envelope-meta.ts). Log rule paths, never input.
 import { createHash } from "node:crypto";
 import { mapperFor } from "@agent-office/adapters";
-import { addInputs, createTimeline, DISMISSIBLE, forgetSessions, signalFromEvent, toEvent } from "@agent-office/core";
-import type { HookEnvelope, Input, Snapshot, Snapshots, StandardEvent, State, StateReportEvent, Timeline, TimelineEntry, Transition } from "@agent-office/core";
-import type { CodexTurnMeta, TranscriptMeta } from "@agent-office/adapters";
+import { addInputs, createTimeline, DISMISSIBLE, forbiddenReplyFields, forgetSessions, projectOf, reduce, sanitizeBrief, signalFromEvent, toMs } from "@agent-office/core";
+import type { HookEnvelope, Input, Snapshot, Snapshots, StandardEvent, State, StateReportEvent, Timeline, TimelineEntry } from "@agent-office/core";
+import type { MetaReaders } from "./envelope-meta.ts";
+import { logFailure } from "./files.ts";
+import { SessionScreen } from "./session-screen.ts";
+import { DecisionQueue } from "./decisions.ts";
 import type { DaemonConfig } from "./config.ts";
 import { EnvelopeMeta } from "./envelope-meta.ts";
-import { NO_INFO } from "./store.ts";
+import { IngestWriter, mergeSessionInfo } from "./ingest-writer.ts";
+import { McpActivityTracker } from "./mcp-activity.ts";
+import type { Committed } from "./ingest-writer.ts";
+import type { ExplicitReport } from "./brief-store.ts";
+import { eligible, SessionBriefs } from "./briefs.ts";
+import type { BriefReader } from "./briefs.ts";
 import type { PidConfidence, SessionInfo, Store } from "./store.ts";
 import type { Validators } from "./validate.ts";
 
-export type Prepared = { entries: TimelineEntry[]; hookId: string | null; info: Map<string, Partial<SessionInfo>> };
+export type Prepared = { report?: ExplicitReport; entries: TimelineEntry[]; hookId: string | null; info: Map<string, Partial<SessionInfo>> };
 export type Rejection = { code: string };
 /** What a commit wrote to the history: the sessions with new rows, and whether earlier rows were replaced. */
-export type Committed = { sessions: string[]; replayed: boolean };
+export type { Committed };
 
 const FUTURE_SLACK_MS = 5000;
+const connectorId = (session: string) => /^mcp:([a-f0-9]{24}):/.exec(session)?.[1];
+const approval = (snapshot: Snapshot) => snapshot.pending_approval !== null || snapshot.waiting_on?.reason === "approval";
+const hasChoices = (item: Prepared | Rejection) => !("code" in item) && item.report?.brief.choices !== undefined;
+const entryOrder = (a: TimelineEntry, b: TimelineEntry) => toMs(a.input.at) - toMs(b.input.at) || a.seq - b.seq;
+type BatchStep = { entry: TimelineEntry; item: Prepared | null; reduceIt: boolean };
+const stepOrder = (a: BatchStep, b: BatchStep) => entryOrder(a.entry, b.entry);
+
+/** Match the timeline's supersession check, including a routed child's fallback to its parent. */
+function supersededSignal(current: Snapshots, input: Input, ms: number): boolean {
+  if (input.kind !== "signal") return false;
+  const last = current[input.session]?.last_signal_at ?? (input.child_of ? current[input.child_of]?.last_signal_at : undefined);
+  return last !== undefined && toMs(last) > ms;
+}
+
+function firstInBatch(ids: Set<string>, id: string | null): boolean {
+  if (id === null) return true;
+  if (ids.has(id)) return false;
+  ids.add(id);
+  return true;
+}
 
 /**
  * The id of a standard event: its content (`event:<sha256>`), recorded in `ingest_log` like a hook id,
@@ -31,19 +55,19 @@ const RELOAD_ENDED_MS = 86_400_000;
 /** The states of a turn that Esc can end without a hook. */
 const INTERRUPTIBLE: readonly State[] = ["working", "waiting_dependency", "waiting_user"];
 
+type IngestConfig = Pick<DaemonConfig, "states" | "notify" | "reorderWindowS"> & Partial<DaemonConfig>;
 export class Ingestor {
+  readonly decisions: DecisionQueue;
   private timeline: Timeline;
+  private readonly mcpActivity: McpActivityTracker;
+  private connectorAliases = new Map<string, string>();
   private readonly info = new Map<string, SessionInfo>();
-  private readonly persisted = new Map<string, string>();
-  /** The titles the agents' own apps show, read from their files; kept in memory only. */
-  private readonly titles = new Map<string, string>();
-  /** Sessions a scheduler's run opened (schedule.ts, by exact thread id): shown as scheduled, named for the task; memory only. */
-  private readonly scheduled = new Map<string, string | null>();
+  private readonly writer: IngestWriter;
+  private readonly briefs: SessionBriefs;
+  private readonly screen = new SessionScreen();
   private seq: number;
-  /** What a failed commit could not write; carried into the next commit (and hook ids kept for dedupe). */
-  private readonly unwritten = { sessions: new Set<string>(), transitions: [] as Transition[], replayed: [] as number[], hookIds: new Map<string, string>() };
   private readonly store: Store;
-  private readonly config: DaemonConfig;
+  private readonly config: IngestConfig;
   private readonly validators: Validators;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
@@ -52,30 +76,36 @@ export class Ingestor {
   /** What the daemon reads itself for an envelope: a session's origin, a Codex turn's settings. */
   private readonly meta: EnvelopeMeta;
 
-  constructor(deps: {
+  constructor(deps: MetaReaders & {
     store: Store;
-    config: DaemonConfig;
+    config: IngestConfig;
     validators: Validators;
     now: () => number;
     log: (line: string) => void;
     onChange: (events: StandardEvent[]) => void;
     /** Called after each successful commit (the attention list reads the history rows it wrote). */
     onCommit?: (commit: Committed) => void;
-    /** The transcript-metadata strategy; absent, origins come from direct reports only. */
-    readMeta?: (transcriptPath: string) => TranscriptMeta | null;
-    /** The Codex turn-settings strategy; absent, every Codex approval request is a wait for the owner. */
-    readTurnMeta?: (transcriptPath: string) => CodexTurnMeta | null;
   }) {
     ({ store: this.store, config: this.config, validators: this.validators, now: this.now, log: this.log, onChange: this.onChange } = deps);
     this.onCommit = deps.onCommit ?? (() => undefined);
+    this.writer = new IngestWriter(deps);
+    this.briefs = new SessionBriefs(deps.store);
+    this.decisions = new DecisionQueue(this.now, ids => {
+      const events = [...ids].flatMap(id => {
+        const snapshot = this.timeline.current[id];
+        return snapshot ? [this.eventOf(snapshot)] : [];
+      });
+      if (events.length) this.onChange(events);
+    });
     this.meta = new EnvelopeMeta(deps, this.log);
     const snapshots: Snapshots = Object.create(null) as Snapshots;
     for (const { snapshot, info } of this.store.loadSessions(new Date(this.now() - RELOAD_ENDED_MS).toISOString())) {
       snapshots[snapshot.session] = snapshot;
       this.info.set(snapshot.session, info);
-      this.persisted.set(snapshot.session, JSON.stringify(snapshot));
+      this.writer.persisted.set(snapshot.session, JSON.stringify(snapshot));
     }
     this.timeline = createTimeline(snapshots, this.store.getMeta("head_at"));
+    this.mcpActivity = new McpActivityTracker(snapshots);
     const row = this.store.db.prepare("SELECT MAX(seq) AS seq FROM state_changes").get() as { seq: number | null };
     this.seq = row.seq ?? 0;
   }
@@ -85,12 +115,107 @@ export class Ingestor {
     return Object.values(this.timeline.current).map((snapshot) => this.eventOf(snapshot));
   }
 
-  /** A session as the screens see it: its snapshot with its working folder, where it runs and its title (not in screen-share mode); a scheduler's run is scheduled, named for its task. */
   private eventOf(snapshot: Snapshot): StandardEvent {
-    const info = this.info.get(snapshot.session);
-    const scheduled = this.scheduled.has(snapshot.session);
-    const title = this.config.notify.screenShare ? null : ((scheduled ? this.scheduled.get(snapshot.session) : null) ?? this.titles.get(snapshot.session) ?? null);
-    return toEvent(snapshot, { cwd: info?.cwd ?? null, launcher: info?.launcher ?? null, title, origin: scheduled ? "scheduled" : null });
+    const canReply = !this.replyBlock(snapshot);
+    const event = this.screen.eventOf(snapshot, this.info.get(snapshot.session), this.briefs, this.config, this.decisions, canReply);
+    return this.config.notify.screenShare ? this.maskConnector(event) : event;
+  }
+
+  /** Keep a masked session and its channel under the same agent, even after
+   * revocation leaves a session behind without a connector listing. */
+  setConnectorAliases(aliases: { id: string; agent: string }[]): void {
+    const previous = this.connectorAliases;
+    this.connectorAliases = new Map(aliases.map(({ id, agent }) => [id, agent]));
+    // Revocation renumbers later aliases. Replace affected sessions on already open streams too.
+    if (previous.size <= aliases.length) return;
+    const changed = Object.values(this.timeline.current).filter(({ session }) => {
+      const id = connectorId(session);
+      return id && previous.get(id) !== this.connectorAliases.get(id) &&
+        (!this.connectorAliases.has(id) || this.config.notify.screenShare || this.config.viewerDetail === "status");
+    });
+    if (changed.length) this.onChange(changed.map(s => this.eventOf(s)));
+  }
+
+  maskConnector<T extends { session: string; agent: string }>(event: T): T {
+    const id = connectorId(event.session);
+    return id ? { ...event, agent: this.connectorAliases.get(id) ?? "connector" } : event;
+  }
+
+  private get localBriefsEnabled(): boolean {
+    return this.config.showBriefs === true && !this.config.notify.screenShare;
+  }
+
+  briefCount(session: string): number {
+    const snapshot = this.timeline.current[session];
+    return snapshot ? this.briefs.list(snapshot, this.localBriefsEnabled).length : 0;
+  }
+
+  briefLink(session: string, id?: string): string | null {
+    const stack = this.briefs.explicit.list(session);
+    return (id === undefined ? stack[0] : stack.find((brief) => brief.id === id))?.open_url ?? null;
+  }
+
+  private replyBlock(snapshot: Snapshot) {
+    if (snapshot.lifecycle !== "active") return "session_inactive";
+    if (approval(snapshot)) return "approval_forbidden";
+    const id = connectorId(snapshot.session);
+    if (id && !this.connectorAliases.has(id)) return "connector_revoked";
+    return null;
+  }
+
+  /** One synchronous check and enqueue, after the complete body has arrived. */
+  decide(session: string, briefId: string, choiceId: string) {
+    if (this.config.notify.screenShare) return { status: 409, error: "screen_share_active" };
+    const snapshot = this.timeline.current[session];
+    if (!snapshot) return { status: 404, error: "not_found" };
+    const error = this.replyBlock(snapshot);
+    if (error) return { status: 409, error };
+    const brief = this.briefs.explicit.list(session).find(item => item.source === "explicit" && item.id === briefId);
+    if (!brief) return { status: 404, error: "brief_not_found" };
+    const choice = brief.choices?.find(item => item.id === choiceId);
+    if (!choice) return { status: 400, error: "invalid_choice" };
+    const decision = this.decisions.record(session, briefId, choice, connectorId(session) ?? null);
+    if (!decision) return { status: 409, error: "already_decided" };
+    this.onChange([this.eventOf(snapshot)]);
+    return { status: 200, decision: { brief_id: briefId, ...decision } };
+  }
+
+  private clearDecisions(session: string, id?: string): void {
+    if (id === undefined) this.decisions.clearSession(session);
+    else this.decisions.clearBrief(session, id);
+  }
+
+  /** A failed DELETE leaves the stack intact and sends no change to the screens. */
+  dismissBriefs(session: string, id?: string): number | "store_unavailable" {
+    // A previous failed post may still have a brief queued for the next commit.
+    if (this.writer.pendingSession(session) && !this.applyBatch([])) return "store_unavailable";
+    const snapshot = this.timeline.current[session];
+    try {
+      if (snapshot?.lifecycle === "active" && snapshot.state === "waiting_user" && snapshot.origin === "external" &&
+          this.info.get(session)?.reportedPid === null) {
+        const list = id === undefined ? [] : this.briefs.explicit.list(session);
+        if (id === undefined || (list.length > 0 && list.every((b) => b.id === id))) {
+          const at = new Date(Math.max(this.now(), Date.parse(snapshot.last_signal_at))).toISOString();
+          const signal = signalFromEvent({ agent: snapshot.agent, session, state: "idle", origin: "external" }, at);
+          return this.applyBatch([{ entries: this.entries([signal]), hookId: null, info: new Map() }], session, id) ? 0 : "store_unavailable";
+        }
+      }
+      this.briefs.dismiss(session, id);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ERR_SQLITE_ERROR") throw error;
+      logFailure(this.log, "brief_dismiss", error);
+      return "store_unavailable";
+    }
+    this.clearDecisions(session, id);
+    if (snapshot) this.onChange([this.eventOf(snapshot)]);
+    return this.briefCount(session);
+  }
+
+  refreshBriefs(read: BriefReader, announce = true): void {
+    const ids = (agent: string) => this.reportedSessions(agent).filter((id) => eligible(this.timeline.current[id]!));
+    const found = this.localBriefsEnabled ? read(ids("claude-code"), ids("codex")) : new Map();
+    const changed = this.briefs.replace(found, this.now());
+    if (announce && changed.size) this.onChange([...changed].map((id) => this.eventOf(this.timeline.current[id]!)));
   }
 
   /** The ids of every session of `agent` the daemon knows, active or recently ended. */
@@ -98,23 +223,9 @@ export class Ingestor {
     return new Set(Object.values(this.timeline.current).filter((s) => s.agent === agent).map((s) => s.session));
   }
 
-  /**
-   * The sessions a scheduler's runs opened (session → the task's name), as the schedule pass found
-   * them by exact id: they show as `scheduled` and carry the task's name. The set replaces the last
-   * one; the sessions whose event changed are announced.
-   */
+  /** Announce changes to the scheduler's exact session ID → task name mapping. */
   setScheduled(links: ReadonlyMap<string, string | null>): void {
-    const changed = new Set<string>();
-    for (const [id, name] of links) {
-      if (this.scheduled.has(id) && this.scheduled.get(id) === name) continue;
-      this.scheduled.set(id, name);
-      changed.add(id);
-    }
-    for (const id of [...this.scheduled.keys()]) {
-      if (links.has(id)) continue;
-      this.scheduled.delete(id);
-      changed.add(id);
-    }
+    const changed = this.screen.setScheduled(links);
     const events = [...changed].flatMap((id) => {
       const snapshot = this.timeline.current[id];
       return snapshot === undefined ? [] : [this.eventOf(snapshot)];
@@ -150,8 +261,7 @@ export class Ingestor {
     const changed: StandardEvent[] = [];
     for (const [id, title] of titles) {
       const snapshot = this.timeline.current[id];
-      if (snapshot === undefined || this.titles.get(id) === title) continue;
-      this.titles.set(id, title);
+      if (snapshot === undefined || !this.screen.setTitle(id, title)) continue;
       changed.push(this.eventOf(snapshot));
     }
     if (changed.length > 0 && !this.config.notify.screenShare) this.onChange(changed);
@@ -165,6 +275,10 @@ export class Ingestor {
   /** Every known session's snapshot (read-only). */
   snapshots(): Snapshots {
     return this.timeline.current;
+  }
+
+  mcpServers() {
+    return this.mcpActivity.current(this.timeline.current);
   }
 
   /** ISO time of `value`, clamped to a few seconds into the future; null when it does not parse. */
@@ -191,7 +305,7 @@ export class Ingestor {
     if (!map) return { code: "unknown_agent" };
     const at = this.normalizeTime(envelope.observed_at);
     if (at === null) return { code: "invalid_time" };
-    if (this.unwritten.hookIds.has(envelope.hook_id) || this.store.hookSeen(envelope.hook_id)) return { entries: [], hookId: null, info: new Map() };
+    if (this.writer.waitingFor(envelope.hook_id) || this.store.hookSeen(envelope.hook_id)) return { entries: [], hookId: null, info: new Map() };
     // `meta` exists for replay fixtures only; what an envelope carries there is never trusted.
     const event = { ...envelope.event, meta: this.meta.read(agent, envelope.event, this.timeline.current[envelope.event.session_id]) };
     const signals = map(event, at);
@@ -204,23 +318,99 @@ export class Ingestor {
 
   /** Whether an input with this id was applied in memory but its commit has not succeeded yet. */
   waitingFor(id: string): boolean {
-    return this.unwritten.hookIds.has(id);
+    return this.writer.waitingFor(id);
   }
 
   /** Checks one standard event (a direct state report); one already applied adds nothing. */
-  prepareEvent(body: unknown): Prepared | Rejection {
+  prepareEvent(body: unknown, remoteId?: string): Prepared | Rejection {
+    const input = body as StateReportEvent | null;
+    if (input?.brief?.choices !== undefined && input.waiting_on?.reason === "approval") return { code: "approval_choices_forbidden" };
     const errors = this.validators.event(body);
     if (errors.length > 0) {
       this.log(`invalid_event ${errors.slice(0, 3).join("; ")}`);
       return { code: "invalid_event" };
     }
-    const event = body as StateReportEvent & { ts: string; cwd?: string | null };
+    const event = body as StateReportEvent & { ts: string; cwd?: string | null; project?: string | null };
+    if (event.brief?.choices !== undefined) {
+      // A local report must not create a pollable reply in a connector's namespace.
+      if (connectorId(event.session) !== remoteId || forbiddenReplyFields(event)) return { code: "invalid_brief" };
+      const existing = this.timeline.current[event.session];
+      if (existing && approval(existing)) return { code: "approval_choices_forbidden" };
+    }
     const at = this.normalizeTime(event.ts);
     if (at === null) return { code: "invalid_time" };
     const id = eventId(body);
-    if (this.unwritten.hookIds.has(id) || this.store.hookSeen(id)) return { entries: [], hookId: null, info: new Map() };
-    const info = new Map<string, Partial<SessionInfo>>([[event.session, { ...(event.cwd ? { cwd: event.cwd } : {}), firstSeenAt: at }]]);
-    return { entries: this.entries([signalFromEvent(event, at)]), hookId: id, info };
+    if (this.writer.waitingFor(id) || this.store.hookSeen(id)) return { entries: [], hookId: null, info: new Map() };
+    const info = new Map<string, Partial<SessionInfo>>([[event.session, {
+      ...(event.cwd ? { cwd: event.cwd } : {}), ...(event.project ? { project: projectOf(event.project) } : {}), firstSeenAt: at,
+    }]]);
+    const brief = event.brief && sanitizeBrief(event.brief, this.config.allowedUrlSchemes);
+    if (brief === null) return { code: "invalid_brief" };
+    const prepared: Prepared = { entries: this.entries([signalFromEvent(event, at)]), hookId: id, info };
+    if (brief) prepared.report = { session: event.session, brief: { ...brief, id: brief.id ?? id.slice(6), at, source: "explicit" } };
+    return prepared;
+  }
+
+  /** Validate in reducer order, keeping the original positions for the HTTP response. */
+  validateBatch(items: readonly (Prepared | Rejection)[]): (Prepared | Rejection)[] {
+    if (!items.some(hasChoices)) return [...items];
+    const rejected = new Set<string | Prepared>();
+    for (;;) {
+      // As in addInputs, assign late times in arrival order against the pre-batch snapshots.
+      const hookIds = new Set<string>();
+      let head = this.timeline.entries.at(-1)?.input.at ?? this.timeline.checkpointAt;
+      const checkpointMs = this.timeline.checkpointAt === null ? null : toMs(this.timeline.checkpointAt);
+      const batchSteps: BatchStep[] = [];
+      for (const item of items) {
+        if ("code" in item || rejected.has(item.hookId ?? item) || !firstInBatch(hookIds, item.hookId)) continue;
+        for (const entry of item.entries) {
+          const ms = toMs(entry.input.at);
+          if (checkpointMs !== null && ms < checkpointMs) {
+            const superseded = supersededSignal(this.timeline.current, entry.input, ms);
+            // A superseded signal cannot change state, but its brief could still be stored.
+            if (superseded && item.report?.brief.choices === undefined) continue;
+            const moved = { input: { ...entry.input, at: head ?? entry.input.at }, seq: entry.seq };
+            batchSteps.push({ entry: moved, item, reduceIt: !superseded });
+          } else {
+            batchSteps.push({ entry, item, reduceIt: true });
+            if (head === null || ms > toMs(head)) head = entry.input.at;
+          }
+        }
+      }
+
+      batchSteps.sort(stepOrder);
+      const newestBefore = this.timeline.entries.at(-1) ?? null;
+      const inOrder = newestBefore === null || batchSteps.length === 0 || entryOrder(batchSteps[0]!.entry, newestBefore) > 0;
+      let state = inOrder ? this.timeline.current : this.timeline.checkpoint;
+      const steps = inOrder ? batchSteps : [
+        ...this.timeline.entries.map(entry => ({ entry, item: null, reduceIt: true })),
+        ...batchSteps,
+      ].sort(stepOrder);
+
+      let rejectedAny = false;
+      for (const step of steps) {
+        const { item } = step;
+        if (item?.report?.brief.choices !== undefined) {
+          const prior = state[item.report.session];
+          if (prior && approval(prior)) {
+            rejected.add(item.hookId ?? item);
+            // Removing this report can move other late inputs earlier. Rebuild before judging another choice.
+            rejectedAny = true;
+            break;
+          }
+        }
+        if (!step.reduceIt) continue;
+        try {
+          state = reduce(state, step.entry.input, this.config.states);
+        } catch {
+          // Keep the prior state as in applyOne. The actual addInputs pass reports the error to applyBatch.
+          continue;
+        }
+      }
+      if (!rejectedAny) break;
+    }
+    // Reject every copy of a refused report so filtering out the first cannot admit a duplicate.
+    return items.map(item => !("code" in item) && rejected.has(item.hookId ?? item) ? { code: "approval_choices_forbidden" } : item);
   }
 
   /** The newest signal of any session, or null when there is none (the polling policy's activity). */
@@ -238,10 +428,11 @@ export class Ingestor {
       .map((snapshot) => snapshot.session);
     this.timeline = forgetSessions(this.timeline, ids);
     for (const id of ids) {
+      this.briefs.forget(id);
+      this.decisions.clearSession(id);
       this.info.delete(id);
-      this.persisted.delete(id);
-      this.titles.delete(id);
-      this.scheduled.delete(id);
+      this.writer.persisted.delete(id);
+      this.screen.forget(id);
     }
     return ids.length;
   }
@@ -298,11 +489,7 @@ export class Ingestor {
     return this.apply([{ entries: this.entries(inputs), hookId: null, info: new Map() }]);
   }
 
-  /**
-   * The owner sends a session home (rule G2): "unknown" for an id it does not know, "refused" for a
-   * child, an ended session, or one in a turn or waiting for the owner; "stored" or "unstored" (the
-   * database write failed and is retried with the next commit) once applied.
-   */
+  /** Owner dismissal (G2). An unstored dismissal is retried with the next commit. */
   dismiss(id: string): "unknown" | "refused" | "stored" | "unstored" {
     const snapshot = this.timeline.current[id];
     if (snapshot === undefined) return "unknown";
@@ -330,113 +517,56 @@ export class Ingestor {
     this.apply([{ entries: this.entries([{ kind: "tick", at: new Date(at).toISOString() }]), hookId: null, info: new Map() }]);
   }
 
-  /**
-   * Reduces a batch once, persists it in one transaction and reports the changed sessions. Returns
-   * false when the database write failed: the state stays in memory, what could not be written is
-   * carried into the next commit, and callers should not treat the batch as stored (the HTTP route
-   * answers 503 so the hook spools; a drain keeps its file).
-   */
+  /** Failed ingest stays in memory for retry. Callers must not acknowledge it as stored. */
   apply(batch: Prepared[]): boolean {
+    return batch.length === 0 || this.applyBatch(batch);
+  }
+
+  /** An empty internal batch flushes pending writes. A dismissal must commit before it becomes visible. */
+  private applyBatch(batch: Prepared[], clearBriefsFor?: string, dismissedId?: string): boolean {
     const hookIds = new Set<string>();
     const entries: TimelineEntry[] = [];
+    const reports: ExplicitReport[] = [];
     const infoTouched = new Set<string>();
-    for (const item of batch) {
-      if (item.hookId !== null) {
-        if (hookIds.has(item.hookId)) continue;
-        hookIds.add(item.hookId);
-      }
+    const checked = batch.some(hasChoices) ? this.validateBatch(batch) : batch;
+    for (const item of checked) {
+      if ("code" in item || !firstInBatch(hookIds, item.hookId)) continue;
+      if (item.report) reports.push(item.report);
       entries.push(...item.entries);
       for (const [id, facts] of item.info) {
         const current = this.info.get(id);
-        const reportedPid = facts.reportedPid !== undefined ? facts.reportedPid : (current?.reportedPid ?? null);
-        // A check stays valid while the hooks name the same parent process; a new one is checked again.
-        const same = current !== undefined && reportedPid === current.reportedPid;
-        const next: SessionInfo = {
-          cwd: facts.cwd ?? current?.cwd ?? null,
-          reportedPid,
-          pid: facts.pid !== undefined ? facts.pid : same ? current.pid : reportedPid,
-          pidConfidence: facts.pidConfidence !== undefined ? facts.pidConfidence : same ? current.pidConfidence : null,
-          pidStartedAt: facts.pidStartedAt !== undefined ? facts.pidStartedAt : same ? current.pidStartedAt : null,
-          terminal: facts.terminal ?? current?.terminal ?? null,
-          launcher: facts.launcher !== undefined ? facts.launcher : (current?.launcher ?? null),
-          firstSeenAt: current?.firstSeenAt ?? facts.firstSeenAt ?? new Date(this.now()).toISOString(),
-        };
+        const next = mergeSessionInfo(current, facts, this.now);
         if (!current || JSON.stringify(current) !== JSON.stringify(next)) {
           this.info.set(id, next);
           infoTouched.add(id);
         }
       }
     }
-    if (entries.length === 0 && hookIds.size === 0) return true;
+    if (batch.length > 0 && entries.length === 0 && hookIds.size === 0) return true;
     const advance = addInputs(this.timeline, entries, this.config.states, this.config.reorderWindowS);
-    this.timeline = advance.timeline;
+    // Like the timeline, observations survive a failed write. Its retry carries
+    // no fresh hook entries, so it cannot count a failure twice.
+    this.mcpActivity.observeBatch(entries, this.timeline);
+    if (clearBriefsFor === undefined) {
+      this.timeline = advance.timeline;
+      // A session can end and reopen in one batch. Do not clear new replies for an old replayed end.
+      const replayed = new Set(advance.replayed);
+      for (const { session, to, seq } of advance.transitions) {
+        if (to.lifecycle === "ended" && (!replayed.has(seq) || this.timeline.current[session]?.lifecycle === "ended")) {
+          this.decisions.clearSession(session);
+        }
+      }
+    }
     for (const entry of advance.late) this.log(`late_input seq=${entry.seq} at=${entry.input.at}`);
     for (const { entry, error } of advance.rejected) this.log(`rejected_input seq=${entry.seq} ${error.name}`);
 
-    const receivedAt = new Date(this.now()).toISOString();
-    const pending = this.unwritten;
-    const upserts: { id: string; json: string }[] = [];
-    const quiet = new Set<string>();
-    for (const id of new Set([...advance.touched, ...infoTouched, ...pending.sessions])) {
-      const snapshot = this.timeline.current[id];
-      if (!snapshot) continue;
-      const json = JSON.stringify(snapshot);
-      if (infoTouched.has(id) || pending.sessions.has(id)) upserts.push({ id, json });
-      else if (this.persisted.get(id) !== json) {
-        const alive = this.aliveOnly(this.persisted.get(id), snapshot);
-        if (alive === "recent") continue;
-        if (alive === "stale") quiet.add(id);
-        upserts.push({ id, json });
-      }
-    }
-    // A row still waiting to be written whose input was reduced again is void, like a written row of a
-    // replayed seq (which the commit deletes); the replay produced its replacement.
-    const redone = new Set(advance.replayed);
-    const transitions = [...pending.transitions.filter((t) => !redone.has(t.seq)), ...advance.transitions];
-    const replayed = [...pending.replayed, ...advance.replayed];
-    const hooks = new Map(pending.hookIds);
-    for (const id of hookIds) hooks.set(id, receivedAt);
-    // A tick that changed nothing writes nothing (head_at alone is refreshed with the next real change).
-    if (upserts.length === 0 && transitions.length === 0 && replayed.length === 0 && hooks.size === 0) return true;
-    const last = this.timeline.entries.at(-1);
-    try {
-      this.store.commit({
-        upserts: upserts.map(({ id }) => ({ snapshot: this.timeline.current[id]!, info: this.info.get(id) ?? NO_INFO(receivedAt) })),
-        transitions,
-        replayed,
-        hookIds: [...hooks].map(([id, at]) => ({ id, at })),
-        headAt: last ? last.input.at : this.timeline.checkpointAt,
-      });
-    } catch (error) {
-      this.log(`store_failed ${(error as Error).name} ${(error as NodeJS.ErrnoException).code ?? ""}`.trim());
-      for (const { id } of upserts) pending.sessions.add(id);
-      pending.transitions = transitions;
-      pending.replayed = replayed;
-      pending.hookIds = hooks;
-      return false;
-    }
-    pending.sessions.clear();
-    pending.transitions = [];
-    pending.replayed = [];
-    pending.hookIds = new Map();
-    for (const { id, json } of upserts) this.persisted.set(id, json);
-    const announced = upserts.filter(({ id }) => !quiet.has(id));
-    if (announced.length > 0) this.onChange(announced.map(({ id }) => this.eventOf(this.timeline.current[id]!)));
-    this.onCommit({ sessions: [...new Set(transitions.map((t) => t.session))], replayed: replayed.length > 0 });
+    const saved = this.writer.save(advance, this.info, infoTouched, hookIds, reports, new Date(this.now()).toISOString(), clearBriefsFor);
+    if (!saved) return false;
+    this.timeline = advance.timeline;
+    if (clearBriefsFor !== undefined) this.clearDecisions(clearBriefsFor, dismissedId);
+    for (const id of saved.announced) this.briefs.explicit.invalidate(id);
+    if (saved.announced.length) this.onChange(saved.announced.map((id) => this.eventOf(this.timeline.current[id]!)));
+    if (saved.commit) this.onCommit(saved.commit);
     return true;
-  }
-
-  /**
-   * Whether a snapshot differs from its stored copy only by a newer alive report (B3, every 30 s for
-   * a running agent). That change is not part of the session's event, so it is never announced, and
-   * it is written only once the stored report no longer counts as recent (`liveness_fresh_s`), so the
-   * copy a restart loads still serves H3: "recent" skips the write, "stale" writes quietly.
-   */
-  private aliveOnly(persisted: string | undefined, snapshot: Snapshot): "recent" | "stale" | null {
-    if (persisted === undefined || snapshot.last_alive_at === null) return null;
-    const stored = JSON.parse(persisted) as Snapshot;
-    if (JSON.stringify({ ...stored, last_alive_at: snapshot.last_alive_at }) !== JSON.stringify(snapshot)) return null;
-    const fresh = stored.last_alive_at !== null && Date.parse(snapshot.last_alive_at) - Date.parse(stored.last_alive_at) < this.config.states.liveness_fresh_s * 1000;
-    return fresh ? "recent" : "stale";
   }
 }

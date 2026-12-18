@@ -20,6 +20,7 @@ export const defaultClaudeAppDir = (home: string = homedir()): string => join(ho
 /** Folders in `dir` (real folders only); none when it does not exist. */
 function folders(dir: string): string[] {
   try {
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
     return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(dir, entry.name));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return [];
@@ -31,7 +32,8 @@ function folders(dir: string): string[] {
 export function claudeAppSessionId(appDir: string, cliSession: string): string | null {
   if (!UUID.test(cliSession)) return null;
   for (const account of folders(join(appDir, "claude-code-sessions")))
-    for (const org of folders(account))
+    for (const org of folders(account)) {
+      if (!lstatSync(org, { throwIfNoEntry: false })?.isDirectory()) continue;
       for (const name of readdirSync(org)) {
         if (!CLAUDE_APP_ID.test(name.replace(/\.json$/, "")) || !name.endsWith(".json")) continue;
         const file = join(org, name);
@@ -47,6 +49,7 @@ export function claudeAppSessionId(appDir: string, cliSession: string): string |
         const { sessionId, cliSessionId } = (record ?? {}) as Record<string, unknown>;
         if (cliSessionId === cliSession && typeof sessionId === "string" && CLAUDE_APP_ID.test(sessionId)) return sessionId;
       }
+    }
   return null;
 }
 

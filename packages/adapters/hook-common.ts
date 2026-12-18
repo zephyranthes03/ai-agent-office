@@ -1,8 +1,9 @@
 // Hook → signal mapping shared by the agents (state rules §3). Pure: an event and its
 // observation time go in, zero or more signals come out. Rows that only one agent has live in
 // that agent's map.ts; everything here is common to Claude Code and Codex.
-import { clipDetail, originOf, TOOL_CLASSES } from "@agent-office/core";
+import { clipDetail, extractMcpServerSlug, originOf, TOOL_CLASSES } from "@agent-office/core";
 import type { Origin, Returned, Signal, SignalBase, ToolClass, ToolMeta } from "@agent-office/core";
+import { knownToolMeta } from "@agent-office/core/hook-envelope";
 
 /**
  * The `event` object of a hook envelope: the allowlisted hook fields. Absent fields may be missing,
@@ -79,7 +80,7 @@ export function returnedFromMeta(meta: HookEvent["meta"]): Returned | null {
 export function toolMetaOf(event: HookEvent): ToolMeta | null {
   const meta = event.tool_meta;
   if (!meta) return null;
-  return { target: text(meta.target), initiation: text(meta.initiation) };
+  return knownToolMeta(meta.target, meta.initiation);
 }
 
 /**
@@ -103,7 +104,8 @@ export function toolUseIdOf(event: HookEvent, tool: string, at: string): string 
 
 export function toolFinished(event: HookEvent, base: SignalBase, ok: boolean, denied: boolean): Signal[] {
   const tool = event.tool_name ?? "";
-  return [{ ...base, name: "tool_finished", tool_use_id: toolUseIdOf(event, tool, base.at), ok, denied }];
+  const server = extractMcpServerSlug(tool);
+  return [{ ...base, name: "tool_finished", tool_use_id: toolUseIdOf(event, tool, base.at), ok, denied, ...(server && { mcp_server: server }) }];
 }
 
 /** Rows shared by both agents; `null` means the event is not a common one. */
@@ -124,6 +126,8 @@ export function mapCommon(event: HookEvent, base: SignalBase, classOf: ToolClass
     }
     case "PostToolUse":
       return toolFinished(event, base, true, false);
+    case "PostToolUseFailure":
+      return toolFinished(event, base, false, false);
     case "PermissionRequest":
       return [{ ...base, name: "approval_requested", tool_use_id: text(event.tool_use_id), tool: text(event.tool_name), detail: clipDetail(event.detail) }];
     case "Stop":

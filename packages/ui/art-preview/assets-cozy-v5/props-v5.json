@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "width": 1344,
+  "height": 756,
+  "coordinateSystem": "Source image pixels, origin top left, +y down. Rectangles and slices are half-open. normalizedAnchors = (point - rect origin) / rect size. Separate layers use rect-local pixels.",
+  "cropPolicy": "solidBounds encloses alpha >= 16. rect adds 8 px. connectedAlphaPixels counts the largest 4-connected component at 16. alphaPixels includes multipart items.",
+  "frames": {
+    "pastry": {
+      "anchors": {
+        "grip": {
+          "x": 371,
+          "y": 440
+        },
+        "biteEnd": {
+          "x": 132,
+          "y": 368
+        },
+        "center": {
+          "x": 273,
+          "y": 370
+        }
+      },
+      "suggestedWidth": 27,
+      "rect": {
+        "x": 112,
+        "y": 267,
+        "width": 316,
+        "height": 231
+      },
+      "solidBounds": {
+        "x": 120,
+        "y": 275,
+        "width": 300,
+        "height": 215
+      },
+      "connectedAlphaPixels": 37511,
+      "alphaPixels": 37511,
+      "normalizedAnchors": {
+        "grip": {
+          "x": 0.81962,
+          "y": 0.748918
+        },
+        "biteEnd": {
+          "x": 0.063291,
+          "y": 0.437229
+        },
+        "center": {
+          "x": 0.509494,
+          "y": 0.445887
+        }
+      }
+    },
+    "envelope": {
+      "anchors": {
+        "leftGrip": {
+          "x": 558,
+          "y": 418
+        },
+        "rightGrip": {
+          "x": 792,
+          "y": 390
+        },
+        "center": {
+          "x": 673,
+          "y": 381
+        },
+        "seal": {
+          "x": 680,
+          "y": 387
+        }
+      },
+      "suggestedWidth": 36,
+      "rect": {
+        "x": 510,
+        "y": 252,
+        "width": 327,
+        "height": 257
+      },
+      "solidBounds": {
+        "x": 518,
+        "y": 260,
+        "width": 311,
+        "height": 241
+      },
+      "connectedAlphaPixels": 49485,
+      "alphaPixels": 49485,
+      "normalizedAnchors": {
+        "leftGrip": {
+          "x": 0.146789,
+          "y": 0.645914
+        },
+        "rightGrip": {
+          "x": 0.862385,
+          "y": 0.536965
+        },
+        "center": {
+          "x": 0.498471,
+          "y": 0.501946
+        },
+        "seal": {
+          "x": 0.519878,
+          "y": 0.525292
+        }
+      }
+    },
+    "satchel": {
+      "anchors": {
+        "handleGrip": {
+          "x": 1083,
+          "y": 257
+        },
+        "strapAttachLeft": {
+          "x": 1022,
+          "y": 307
+        },
+        "strapAttachRight": {
+          "x": 1143,
+          "y": 284
+        },
+        "center": {
+          "x": 1082,
+          "y": 395
+        }
+      },
+      "suggestedWidth": 38,
+      "rect": {
+        "x": 941,
+        "y": 240,
+        "width": 278,
+        "height": 277
+      },
+      "solidBounds": {
+        "x": 949,
+        "y": 248,
+        "width": 262,
+        "height": 261
+      },
+      "connectedAlphaPixels": 51748,
+      "alphaPixels": 51748,
+      "normalizedAnchors": {
+        "handleGrip": {
+          "x": 0.510791,
+          "y": 0.061372
+        },
+        "strapAttachLeft": {
+          "x": 0.291367,
+          "y": 0.241877
+        },
+        "strapAttachRight": {
+          "x": 0.726619,
+          "y": 0.158845
+        },
+        "center": {
+          "x": 0.507194,
+          "y": 0.559567
+        }
+      }
+    }
+  },
+  "image": "props-v5.png",
+  "purpose": "Handheld props for Cozy Diorama v5 Phase 0.",
+  "suggestedWidthUnits": "Initial renderer units at character height 110. Fit unverified.",
+  "anchorPolicy": "Source registrations. handleGrip is centred in the leather at the arch apex."
+}

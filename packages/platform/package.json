@@ -10,5 +10,8 @@
   },
   "engines": {
     "node": ">=22.18"
+  },
+  "dependencies": {
+    "@agent-office/core": "0.0.0"
   }
 }

@@ -104,6 +104,11 @@ export function applySignal(ctx: Ctx, sig: Signal): void {
     record(ctx, "A3", id);
     return;
   }
+  // F1: drop the report before A2 can reopen the session or I1 can refresh it.
+  if (existing && sig.name === "state_reported" && existing.pending_approval !== null) {
+    record(ctx, "F1", id);
+    return;
+  }
   // A1: first sight creates the session (or the child under its parent).
   if (!existing) {
     if (sig.child_of) createChild(ctx, id, sig.child_of, sig.child_type ?? null, sig.agent);

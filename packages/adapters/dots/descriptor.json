@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "dots",
+  "name": "OpenAI Dots",
+  "homepage": "https://chatgpt.com/",
+  "strategies": [],
+  "open": ["session_link", "focus_window"],
+  "controls": [],
+  "schedule": [],
+  "permissions": { "read_paths": [], "write_paths": [], "network": [], "spawn": [] }
+}

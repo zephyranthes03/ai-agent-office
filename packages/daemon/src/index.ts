@@ -1,5 +1,7 @@
 // The local daemon: hook and event ingest, reducer, SQLite, loopback HTTP/SSE.
 export type { DaemonHandle, DaemonOptions } from "./daemon.ts";
+export { parseMcpHost } from "./mcp-wiring.ts";
+export { handleMcp, MCP_PARSE_ERROR } from "./mcp.ts";
 export { startDaemon } from "./daemon.ts";
 export { declaredServices } from "./controls.ts";
 export type { DaemonConfig } from "./config.ts";

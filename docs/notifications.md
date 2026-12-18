@@ -75,9 +75,11 @@ Linking happens once per session from the hook envelope and is verified by the p
 
 ### Focus order (`open session`)
 
+A desktop notification that opens a session sends a request without a brief ID. Before the steps below, the daemon may try the newest explicit brief's [trusted link](privacy-security.md#brief-content-and-links) on a supported desktop outside SSH. Untrusted links and all brief links during screen sharing are skipped. If no brief link opens, the usual focus order applies.
+
 | Step | When | Action |
 | --- | --- | --- |
-| 0 | the session runs in its agent's desktop app and the app's link to it is known | open the link (`codex://threads/<id>`, `claude://code/continue?session=local_…`; adapters); then step 4 brings the app forward if the link does not work |
+| 0 | the session runs in its agent's desktop app and the app's link to it is known | open the link (`codex://threads/<id>`, `claude://code/continue?session=local_…`); then step 4 brings the app forward if the link does not work |
 | 1 | `TMUX_PANE` present | `tmux -S <socket> select-window -t <pane>` and `select-pane`, then activate the owning terminal app |
 | 2 | `ITERM_SESSION_ID` present | iTerm2 scripting selects that session, then activate iTerm2 |
 | 3 | `WEZTERM_PANE` / `KITTY_WINDOW_ID` present | the terminal's CLI focuses that pane/window |

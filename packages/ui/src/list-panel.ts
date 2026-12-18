@@ -5,17 +5,18 @@ import { byId, el } from "./dom.ts";
 import { delegationStale, delegationWait, markerText, sceneTag, statusLine, targetLine, tone } from "./format.ts";
 import type { LabelsShow, NeedsMarker, SceneTag } from "./format.ts";
 import { t } from "./i18n/index.ts";
-import { allTab, homeFiltered, listed, rowTime } from "./lists.ts";
+import { vipQueue, allTab, homeFiltered, listed, rowTime } from "./lists.ts";
 import type { HomeFilter, ListChoice } from "./lists.ts";
 import { agentLine } from "./model.ts";
 import type { Office, SessionView } from "./model.ts";
-import { accessibleName, portrait, star } from "./widgets.ts";
+import { accessibleName, briefCount, portrait, star } from "./widgets.ts";
 import type { PortraitUrl } from "./widgets.ts";
 
 /** What the page holds when it renders. */
 export type ListState = ListChoice & {
   office: Office;
   selectedId: string | null;
+  screenShare: boolean;
   /** Sessions on their way home, still standing in the scene. */
   departing: ReadonlyMap<string, SessionView>;
   seats: ReadonlyMap<string, string>;
@@ -30,11 +31,20 @@ export type ListState = ListChoice & {
 /** A scene tag's parts as nodes (the stylesheet puts the separators, and shows the project and agent instead of the name and signal on phones). */
 function tagNodes(tag: SceneTag): HTMLElement[] {
   const nodes = [el("span", "tag-symbol", tag.symbol)];
-  if (tag.name !== null) nodes.push(el("span", "tag-name", tag.name));
   if (tag.project !== null && tag.agent !== null) nodes.push(el("span", "tag-project", tag.project), el("span", "tag-agent", tag.agent));
+  if (tag.name !== null) nodes.push(el("span", "tag-name", tag.name));
   if (tag.text) nodes.push(el("span", "tag-text", tag.text));
   if (tag.waited !== null) nodes.push(el("span", "tag-waited", tag.waited));
   return nodes;
+}
+
+function briefMark(count: number): HTMLElement {
+  const mark = el("span", "brief-indicator");
+  mark.setAttribute("aria-hidden", "true");
+  mark.title = t().briefs.title;
+  mark.append(el("span", "brief-icon"));
+  if (count > 1) mark.append(briefCount(count));
+  return mark;
 }
 
 export type ListPanelDeps = {
@@ -50,7 +60,7 @@ export function createListPanel(deps: ListPanelDeps) {
   const targets = new Map<string, HTMLButtonElement>();
   const rows = new Map<string, HTMLButtonElement>();
 
-  function renderSummary({ office, showInternal, homeFilter, now }: ListState): void {
+  function renderSummary({ office, screenShare, showInternal, homeFilter, now }: ListState): void {
     byId("count-needs").textContent = String(office.counts.needsYou);
     byId("count-working").textContent = String(office.counts.working);
     byId("count-resting").textContent = String(office.counts.resting);
@@ -58,7 +68,7 @@ export function createListPanel(deps: ListPanelDeps) {
     byId("summary-needs").dataset["active"] = String(office.counts.needsYou > 0);
     // The whole office says someone needs you, for the corner of the eye: a still light at its edge.
     byId("office-panel").dataset["needs"] = String(office.counts.needsYou > 0);
-    byId("tab-count-needs").textContent = String(office.counts.needsYou);
+    byId("tab-count-needs").textContent = String(vipQueue(office, screenShare).length);
     byId("handle-count").textContent = String(office.counts.needsYou);
     byId("list-handle").dataset["active"] = String(office.counts.needsYou > 0);
     byId("tab-count-working").textContent = String(office.counts.working);
@@ -71,9 +81,9 @@ export function createListPanel(deps: ListPanelDeps) {
     document.title = office.counts.needsYou > 0 ? `(${office.counts.needsYou}) AI Agent Office` : "AI Agent Office";
   }
 
-  function renderList({ office, tab, query, homeFilter, showInternal, selectedId, now, controlChip }: ListState): void {
+  function renderList({ office, screenShare, tab, query, homeFilter, showInternal, selectedId, now, controlChip }: ListState): void {
     const list = byId("session-list");
-    const views = listed(office, { tab, query, homeFilter, showInternal }, now());
+    const views = listed(office, { tab, query, homeFilter, showInternal }, now(), screenShare);
     const wanted = new Set(views.map((view) => view.id));
     for (const [id, row] of rows)
       if (!wanted.has(id)) {
@@ -97,7 +107,8 @@ export function createListPanel(deps: ListPanelDeps) {
       row.style.setProperty("--identity-color", view.identity.color);
       row.style.setProperty("--identity-ink", view.identity.ink);
       row.setAttribute("aria-pressed", String(selectedId === view.id));
-      row.setAttribute("aria-label", accessibleName(view));
+      const count = screenShare ? 0 : view.event.briefs?.length ?? 0;
+      row.setAttribute("aria-label", accessibleName(view, count));
       const copy = el("span", "worker-copy");
       const name = el("span", "worker-name");
       name.append(...star(view), view.name, " ", el("span", "identity-code", view.identity.code));
@@ -124,7 +135,10 @@ export function createListPanel(deps: ListPanelDeps) {
       const mark = markerText(view.marker, now());
       const status = el("span", "worker-status", mark?.symbol ?? "·");
       status.setAttribute("aria-hidden", "true");
-      meta.append(status, el("span", "worker-time", rowTime(view, now())));
+      const signals = el("span", "worker-signals");
+      if (count) signals.append(briefMark(count));
+      signals.append(status);
+      meta.append(signals, el("span", "worker-time", rowTime(view, now())));
       row.replaceChildren(portrait(view, deps.portraitUrl), copy, meta);
       // Move a row only when it is out of place: moving a focused row would drop keyboard focus.
       const at = list.children[index] ?? null;
@@ -148,10 +162,11 @@ export function createListPanel(deps: ListPanelDeps) {
     list.setAttribute("aria-labelledby", `tab-${tab}`);
   }
 
-  function renderTargets({ office, departing, seats, selectedId, labelsShow, needsMarker, now }: ListState): void {
+  function renderTargets({ office, screenShare, departing, seats, selectedId, labelsShow, needsMarker, now }: ListState): void {
     const layer = byId("actor-targets");
     const shown = [...office.inOffice, ...[...departing.values()].filter((view) => !office.inOffice.some((item) => item.id === view.id))];
     const present = new Set(shown.map((view) => view.id));
+    const listedIds = new Set(office.all.map((view) => view.id));
     for (const [id, button] of targets)
       if (!present.has(id)) {
         button.remove();
@@ -176,24 +191,20 @@ export function createListPanel(deps: ListPanelDeps) {
       button.dataset["tone"] = tone(view);
       button.dataset["seat"] = seats.get(view.id) ?? "";
       button.dataset["marker"] = view.marker?.kind ?? "none";
-      button.setAttribute("aria-label", accessibleName(view));
+      const count = screenShare || !listedIds.has(view.id) ? 0 : view.event.briefs?.length ?? 0;
+      button.setAttribute("aria-label", accessibleName(view, count));
       button.setAttribute("aria-pressed", String(selectedId === view.id));
       button.style.setProperty("--identity-color", view.identity.color);
       button.style.setProperty("--identity-ink", view.identity.ink);
       const badge = el("span", "actor-badge");
       badge.setAttribute("aria-hidden", "true");
       const tag = sceneTag(view, now(), labelsShow, needsMarker);
-      badge.hidden = tag === null || !tag.loud;
-      const fatigued = view.marker?.kind === "long";
-      badge.classList.toggle("fatigue", fatigued);
-      if (tag !== null) {
-        const nodes = tagNodes(tag);
-        if (fatigued) {
-          nodes[0]!.classList.add("fatigue-sweat");
-          nodes[0]!.textContent = "";
-        }
-        badge.append(...nodes);
-      }
+      const showTag = tag !== null && (tag.loud || view.marker?.kind === "ready" || view.marker?.kind === "scheduled");
+      badge.hidden = !count && !showTag;
+      badge.classList.toggle("fatigue", view.marker?.kind === "long");
+      if (showTag) badge.append(...tagNodes(tag));
+      if (view.marker?.kind === "long") badge.append(el("span", "fatigue-sweat"));
+      if (count) badge.append(briefMark(count));
       badge.classList.toggle("named", tag?.name != null);
       if (tag?.stage == null) delete button.dataset["stage"];
       else button.dataset["stage"] = String(tag.stage);

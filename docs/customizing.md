@@ -1,6 +1,6 @@
 ---
-summary: How to give your own copy of the office a different look and a different cast of characters, by changing settings, art files and the source; what each file is for, what the engine keeps fixed, and how to see the result. Packs are not loaded yet, so customizing today means editing your copy.
-read_when: You want to change the office's furniture, walls, window view or colours, replace a species' drawings, add or remove a species, or change how sessions get their characters.
+summary: Configure agent names, trusted brief links and the character cast, or customize the bundled office and character art.
+read_when: Setting up custom agents, link trust and app schemes, changing species assignments or editing the office and character artwork.
 ---
 
 # Customizing the office and its characters
@@ -26,7 +26,10 @@ For advanced options or to set these preferences by hand, edit `~/.agent-office/
 | Setting | What it changes |
 | --- | --- |
 | `scene.cast` | How sessions get a species: `per-session` (default; from the session id, so a session always looks the same), `per-project` (one species per project folder) or `per-agent` (from the mapping below). |
-| `species` | For `per-agent`: agent kind → species id, default `{ "claude-code": "cat", "codex": "otter" }`. Kinds not listed, or mapped to a species your copy cannot draw, get `bird`. |
+| `species` | In `per-agent` mode, maps slugs to species. A missing or undrawable mapping falls back to a deterministic hash of the agent slug across all eight species. |
+| `agent_names` | Local display names by agent slug. |
+| `privacy.trusted_open_hosts` | Additional HTTPS hosts that may open without confirmation. |
+| `privacy.allowed_url_schemes` | Extra native app schemes that may open directly from briefs. |
 | `scene.wander_after_s` | Seconds a session waits or rests before its character starts moving about (default 300). |
 | `scene.needs_you_marker` | When the marker of a session that needs you grows stronger (`stronger_after_min`, `strongest_after_min`; `null` for never). |
 | `scene.needs_you_glow` | The warm light behind a colleague waiting for you (default on). |
@@ -39,6 +42,28 @@ On the screen, without config:
 
 - A session's card has a species choice. It is stored with the session's note and wins over `scene.cast` and `species`.
 - The office's header has a button that switches the window's view between a forest and the sea; each browser remembers its own choice.
+
+### Agent names and brief links
+
+Merge the relevant keys into your existing `config.json`. This example gives a workflow a name and a fox, trusts a review site and enables a local app that handles `workbench://` links.
+
+```json
+{
+  "schema_version": 1,
+  "scene": { "cast": "per-agent" },
+  "agent_names": { "build-bot": "Release checks" },
+  "species": { "claude-code": "cat", "codex": "otter", "claude-duet": "fox", "dots": "bird", "muse": "rabbit", "build-bot": "fox" },
+  "privacy": {
+    "trusted_open_hosts": ["review.example.org"],
+    "allowed_url_schemes": ["workbench"]
+  }
+}
+```
+
+- **Names.** Use a slug matching `^[a-z0-9][a-z0-9-]{0,63}$` and a display name of 1–64 characters. `agent_names` takes precedence over the active connector's name, then the built-in label. If none is set, the UI formats the slug into words.
+- **Characters.** A card's species choice wins. In `per-agent` mode, a custom `species` map replaces the default map, so keep the entries you want. Unmapped agents with the same slug get the same animal across sessions and restarts while the cast stays the same. Different slugs can share an animal.
+- **Hosts.** Supply up to 128 lowercase hostnames without a scheme, port, wildcard or path. Single-label names such as `app` match exactly, while multi-label domains such as `review.example.org` also cover subdomains such as `team.review.example.org`. Use **Trust domain & open** on a brief to save a host immediately. **Open once** leaves the list unchanged.
+- **App schemes.** Supply up to 64 scheme names without `://`. Each starts with a lowercase letter and can contain lowercase letters, digits, `+`, `-` and `.` (32 characters maximum). Only add handlers you trust. The [link policy](privacy-security.md#brief-content-and-links) still blocks reserved schemes and external plain HTTP.
 
 ## 3. The edit, build and look loop
 
@@ -98,7 +123,9 @@ There is no tool that measures anchors for you: pivots, joints, seat points and 
 
 ## 6. The cast of characters
 
-**The species list** is `Species` and `SPECIES` in `packages/ui/src/model.ts`: `otter`, `cat`, `bird`, `dog`, `rabbit`, `fox`, `panda`, `hedgehog`. `speciesOf` in the same file gives each session its species (the card's choice, else `scene.cast`). With `per-session` and `per-project` the species comes from the position in `SPECIES`, so **adding, removing or reordering species changes which animal existing sessions get**.
+The chinchilla uses the existing `hedgehog` folder, stored key and alert filename. Keep that key when replacing its artwork so existing character choices continue to work.
+
+**The species list** is `Species` and `SPECIES` in `packages/ui/src/model.ts`: `otter`, `cat`, `bird`, `dog`, `rabbit`, `fox`, `panda`, `hedgehog`. `speciesOf` in the same file gives each session its species (the card's choice, else `scene.cast`). With `per-session`, `per-project` and the `per-agent` fallback the species comes from the position in `SPECIES`, so **adding, removing or reordering species changes which animal existing sessions get**.
 
 **How a character is drawn.** Each species is six parts — `head`, `torso`, `nearArm`, `farArm`, `nearLeg`, `farLeg` — cut from one picture and joined at registered points; the engine moves them (walking, turning, sitting, routines). For each part the code reads:
 
@@ -150,7 +177,7 @@ The `createRigs` function in `packages/ui/src/rig.ts` calls `loadRigAssets` in `
 4. Add its `blank` face to `expression-v2.json`, and its cry if you want one.
 5. Remember that existing sessions may change animal (see "The species list").
 
-Removing a species is the same in reverse. `bird` is also the fallback for unmapped agent kinds in `speciesOf`; keep it, or change that fallback.
+Removing a species is the same in reverse. Update any explicit `species` mappings that point to it.
 
 ## 7. Prompts for generating your own character set
 

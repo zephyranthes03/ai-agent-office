@@ -1,15 +1,15 @@
 // `~/.agent-office/config.json`, validated against the config schema. A missing file means the
 // defaults. A schema problem is reported (log and /health) even when valid v1 fields can be used.
-import { lstatSync, readFileSync } from "node:fs";
-import { resolve, sep } from "node:path";
-import type { PricingOverrides, SettingsPatch, StatesConfig } from "@agent-office/core";
-import { DEFAULT_STATES, parsePricingOverrides, statesConfig } from "@agent-office/core";
-import { writeAtomic } from "./files.ts";
+import { allDescriptors } from "@agent-office/adapters";
+import type { SettingsPatch as CoreSettingsPatch, Spaces, SpaceRule, StatesConfig, ViewerDetail } from "@agent-office/core";
+import { DEFAULT_SPECIES, DEFAULT_STATES, normalizeTrustedHost, statesConfig } from "@agent-office/core";
+import { readSmallText, TEXT_MAX, writeAtomic } from "./files.ts";
 import type { NotifyRules } from "./notifier.ts";
 import type { Validators } from "./validate.ts";
 
 export type DaemonConfig = {
   states: StatesConfig;
+  spaces: Spaces;
   /** A top-level turn running this long is marked as running long (states.long_turn_min); 0 = off. */
   longTurnS: number;
   /** A session resting this long leaves the office until its next turn (states.away_after_min); 0 = never. */
@@ -24,16 +24,18 @@ export type DaemonConfig = {
   /** IANA zone of the usage days ("local" resolved to this machine's zone), and when a day starts. */
   usageTimeZone: string;
   dayStartsAt: string;
-  /** Relative file name inside `~/.agent-office` for user price overrides (`usage.pricing.overrides_file`). */
-  pricingOverridesFile?: string;
   /** When to notify (notifications.*, privacy.screen_share_mode). */
   notify: NotifyRules;
+  showBriefs?: boolean;
+  trustedOpenHosts: string[];
+  allowedUrlSchemes: string[];
+  agentNames: Record<string, string>;
   /** Whether desktop notifications are sent at all (notifications.channels.desktop.enabled). */
   desktopNotifications: boolean;
   /** What the desktop app plays with a notification (notifications.sound); sent to screens. */
   notificationSound: NotificationSound;
   /** What the viewer listener may show (remote_view.detail). */
-  viewerDetail: "status" | "targets" | "full";
+  viewerDetail: ViewerDetail;
   /** When waiting and resting characters start moving about (scene.wander_after_s); sent to screens. */
   wanderAfterS: number;
   /** How sessions get their species (scene.cast) and the agent kind → species mapping (species); sent to screens. */
@@ -57,25 +59,57 @@ export type DaemonConfig = {
   problem: string | null;
 };
 
-const BENCH_BEFORE_MIN = 60;
+const BENCH_BEFORE_MIN = 15;
 const MISSED_AFTER_MIN = 15;
 /** Minutes a scheduled task's thread rests at its desk after a run before it waits in the waiting room (schedule.rest_after_min). */
 const REST_AFTER_MIN = 5;
 
-import type { BoardSettings, LabelsShow, NeedsYouMarker, NotificationSound, SceneSettings, UiLanguage } from "@agent-office/core";
-export type { BoardSettings, LabelsShow, NeedsYouMarker, NotificationSound, SceneSettings, UiLanguage };
+import type { BoardSettings, LabelsShow, NeedsYouMarker, NotificationSound, SceneSettings as CoreSceneSettings, UiLanguage } from "@agent-office/core";
+export type { BoardSettings, LabelsShow, NeedsYouMarker, NotificationSound, UiLanguage };
+export type SettingsPatch = CoreSettingsPatch<"api">;
+export type SceneSettings = CoreSceneSettings & { screen_share_mode: boolean; show_briefs: boolean };
 export const DEFAULT_BOARD: BoardSettings = { show: true, preset: "combined", rewards: "shelf", monthly_target: null };
 
 const DEFAULT_NEEDS_YOU_MARKER: NeedsYouMarker = { stronger_after_min: 5, strongest_after_min: 15 };
 
-export const sceneSettings = (config: DaemonConfig): SceneSettings => ({
+// Project only the supported fields. The schema permits extensions inside a rule,
+// so removing a single property from a spread object would still export arbitrary data.
+export function screenSpaces(spaces: Partial<Spaces> = {}, screenShare = false, viewer?: DaemonConfig["viewerDetail"]): Spaces {
+  if (screenShare) return { default: "lounge", rules: {} };
+  const safe = (s: string) => viewer === undefined || !/[\\/]/.test(s);
+  const fields: (keyof SpaceRule)[] = ["project"];
+  if (viewer === undefined || viewer === "full") fields.push("task_name", "keywords");
+  if (viewer === undefined) fields.push("cwd");
+  const fallback = spaces.default ?? "lounge";
+  const rules = Object.entries(spaces.rules ?? {}).filter(([name]) => safe(name)).map(([name, rule]) => {
+    const projected: SpaceRule = {};
+    for (const key of fields) {
+      if (rule[key]) projected[key] = rule[key].filter(safe);
+    }
+    return [name, projected] as const;
+  });
+  return { default: safe(fallback) ? fallback : "lounge", rules: Object.fromEntries(rules) };
+}
+
+/** A custom agent can also be a key in the owner's species settings. */
+export function publicSpecies(species: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(species).filter(([agent]) => Object.hasOwn(allDescriptors, agent)));
+}
+
+export const sceneSettings = (config: DaemonConfig, connectorAgentNames: Record<string, string> = {}): SceneSettings => ({
+  trusted_open_hosts: config.notify.screenShare ? [] : config.trustedOpenHosts,
+  allowed_url_schemes: config.notify.screenShare ? [] : config.allowedUrlSchemes,
+  agent_names: config.notify.screenShare ? {} : { ...connectorAgentNames, ...config.agentNames },
+  spaces: screenSpaces(config.spaces, config.notify.screenShare),
   wander_after_s: config.wanderAfterS,
   cast: config.cast,
-  species: config.species,
+  species: config.notify.screenShare ? publicSpecies(config.species) : config.species,
   board: config.board,
   schedule: { bench_before_min: config.schedule.benchBeforeS / 60, rest_after_min: config.schedule.restAfterS / 60, time_zone: config.usageTimeZone },
   away_after_min: config.awayAfterS / 60,
   notifications_ready: config.notify.ready,
+  screen_share_mode: config.notify.screenShare,
+  show_briefs: config.showBriefs === true,
   labels: { show: config.labelsShow },
   needs_you_marker: config.needsYouMarker,
   needs_you_glow: config.needsYouGlow,
@@ -83,7 +117,6 @@ export const sceneSettings = (config: DaemonConfig): SceneSettings => ({
   notification_sound: config.notificationSound,
 });
 
-const DEFAULT_SPECIES: Record<string, string> = { "claude-code": "cat", codex: "otter" };
 export const DEFAULT_PORT = 47631;
 const LONG_TURN_MIN = 20;
 const AWAY_AFTER_MIN = 30;
@@ -135,7 +168,7 @@ function notifyRules(notifications: NotificationsConfig | undefined, screenShare
 
 export const DEFAULT_NOTIFY: NotifyRules = notifyRules(undefined, undefined);
 
-const defaults = (problem: string | null): DaemonConfig => ({ states: DEFAULT_STATES, longTurnS: LONG_TURN_MIN * 60, awayAfterS: AWAY_AFTER_MIN * 60, port: DEFAULT_PORT, reorderWindowS: 600, historyDays: 90, eventsDays: 30, usageDailyDays: 400, usageTimeZone: LOCAL_ZONE(), dayStartsAt: "00:00", pricingOverridesFile: "custom-pricing.json", notify: DEFAULT_NOTIFY, desktopNotifications: true, notificationSound: "chime", viewerDetail: "status", wanderAfterS: 300, cast: "per-session", species: DEFAULT_SPECIES, board: DEFAULT_BOARD, schedule: { benchBeforeS: BENCH_BEFORE_MIN * 60, missedAfterS: MISSED_AFTER_MIN * 60, restAfterS: REST_AFTER_MIN * 60 }, labelsShow: "needs-you", needsYouMarker: DEFAULT_NEEDS_YOU_MARKER, needsYouGlow: true, language: "auto", problem });
+const defaults = (problem: string | null): DaemonConfig => ({ spaces: screenSpaces(), states: DEFAULT_STATES, longTurnS: LONG_TURN_MIN * 60, awayAfterS: AWAY_AFTER_MIN * 60, port: DEFAULT_PORT, reorderWindowS: 600, historyDays: 90, eventsDays: 30, usageDailyDays: 400, usageTimeZone: LOCAL_ZONE(), dayStartsAt: "00:00", notify: DEFAULT_NOTIFY, showBriefs: false, trustedOpenHosts: [], allowedUrlSchemes: [], agentNames: {}, desktopNotifications: true, notificationSound: "chime", viewerDetail: "status", wanderAfterS: 300, cast: "per-session", species: DEFAULT_SPECIES, board: DEFAULT_BOARD, schedule: { benchBeforeS: BENCH_BEFORE_MIN * 60, missedAfterS: MISSED_AFTER_MIN * 60, restAfterS: REST_AFTER_MIN * 60 }, labelsShow: "needs-you", needsYouMarker: DEFAULT_NEEDS_YOU_MARKER, needsYouGlow: true, language: "auto", problem });
 
 // Node 22 supports raw JSON values and reviver source text; the project's ES2023 typings predate them.
 const exactJSON = JSON as JSON & {
@@ -158,13 +191,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /** A missing document is an empty v1 configuration. Other read failures must also prevent writes. */
 function readConfig(path: string, reviver?: typeof preserveNumbers): { raw: unknown } | { problem: string } {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { raw: { schema_version: 1 } };
-    return { problem: `config.json unreadable (${code ?? "error"})` };
+  const text = readSmallText(path);
+  if (typeof text !== "string") {
+    if (text.problem === "ENOENT") return { raw: { schema_version: 1 } };
+    return { problem: `config.json unreadable (${text.problem})` };
   }
   try {
     return { raw: JSON.parse(text, reviver) as unknown };
@@ -197,13 +227,15 @@ export function loadConfig(path: string, validators: Validators): DaemonConfig {
   if (!isPlainObject(file.raw) || file.raw["schema_version"] !== 1) return defaults(problem);
   const valid = problem === null ? file.raw : validFields(file.raw, (fields) => validators.config({ ...fields, schema_version: 1 }).length === 0);
   const config = valid as {
+    spaces?: Partial<Spaces>;
     states?: Partial<StatesConfig> & { long_turn_min?: number; away_after_min?: number };
     daemon?: { port?: number; reorder_window_s?: number };
     storage?: { retention_days?: { history?: number; events?: number; usage_daily?: number } };
-    usage?: { timezone?: string; day_starts_at?: string; pricing?: { overrides_file?: string } };
+    usage?: { timezone?: string; day_starts_at?: string };
     notifications?: NotificationsConfig;
-    privacy?: { screen_share_mode?: boolean };
-    remote_view?: { detail?: "status" | "targets" | "full" };
+    privacy?: { screen_share_mode?: boolean; show_briefs?: boolean; trusted_open_hosts?: string[]; allowed_url_schemes?: string[] };
+    agent_names?: Record<string, string>;
+    remote_view?: { detail?: ViewerDetail };
     scene?: { wander_after_s?: number; cast?: SceneSettings["cast"]; board?: Partial<BoardSettings>; needs_you_marker?: Partial<NeedsYouMarker>; needs_you_glow?: boolean };
     labels?: { show?: LabelsShow };
     species?: Record<string, string>;
@@ -211,6 +243,7 @@ export function loadConfig(path: string, validators: Validators): DaemonConfig {
     ui?: { language?: UiLanguage };
   };
   return {
+    spaces: screenSpaces(config.spaces),
     states: statesConfig(config.states),
     longTurnS: (config.states?.long_turn_min ?? LONG_TURN_MIN) * 60,
     awayAfterS: (config.states?.away_after_min ?? AWAY_AFTER_MIN) * 60,
@@ -221,7 +254,10 @@ export function loadConfig(path: string, validators: Validators): DaemonConfig {
     usageDailyDays: config.storage?.retention_days?.usage_daily ?? 400,
     usageTimeZone: zoneOf(config.usage?.timezone),
     dayStartsAt: config.usage?.day_starts_at ?? "00:00",
-    pricingOverridesFile: config.usage?.pricing?.overrides_file ?? "custom-pricing.json",
+    trustedOpenHosts: [...new Set(config.privacy?.trusted_open_hosts)],
+    allowedUrlSchemes: config.privacy?.allowed_url_schemes ?? [],
+    agentNames: config.agent_names ?? {},
+    showBriefs: config.privacy?.show_briefs === true,
     notify: notifyRules(config.notifications, config.privacy?.screen_share_mode),
     desktopNotifications: config.notifications?.channels?.desktop?.enabled ?? true,
     notificationSound: config.notifications?.sound ?? "chime",
@@ -249,6 +285,10 @@ const PATCH_FIELDS = {
   cast: ["scene", "cast", oneOf("per-session", "per-agent", "per-project")],
   notification_sound: ["notifications", "sound", oneOf("chime", "animal", "off")],
   notifications_ready: ["notifications", "ready", isBoolean],
+  show_briefs: ["privacy", "show_briefs", isBoolean],
+  trusted_open_hosts: ["privacy", "trusted_open_hosts", (value: unknown) =>
+    Array.isArray(value) && value.length <= 128 && value.every((host) => normalizeTrustedHost(host) !== null)],
+  screen_share_mode: ["privacy", "screen_share_mode", isBoolean],
   labels_show: ["labels", "show", oneOf("needs-you", "everyone", "on-hover")],
   needs_you_glow: ["scene", "needs_you_glow", isBoolean],
   wander_after_s: ["scene", "wander_after_s", duration(3600)],
@@ -268,14 +308,7 @@ export function parseSettingsPatch(body: unknown): SettingsPatch | null {
 
 export function saveSettingsPatch(path: string, patch: SettingsPatch, validators: Validators): { ok: true; config: DaemonConfig } | { ok: false; code: string } {
   const failure = { ok: false, code: "config_unwritable" } as const;
-  // Atomic replacement of a symlink would detach the owner's linked configuration.
-  try {
-    const entry = lstatSync(path, { throwIfNoEntry: false });
-    if (entry && !entry.isFile()) return failure;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code) return failure;
-    throw error;
-  }
+  // readConfig refuses links as well, so atomic replacement cannot detach a linked config.
   const file = readConfig(path, preserveNumbers);
   if ("problem" in file || !isPlainObject(file.raw)) return failure;
   const version = file.raw["schema_version"];
@@ -286,43 +319,16 @@ export function saveSettingsPatch(path: string, patch: SettingsPatch, validators
     const [section, key] = PATCH_FIELDS[name];
     const current = merged[section];
     if (current !== undefined && !isPlainObject(current)) return failure;
-    merged[section] = { ...current, [key]: patch[name] };
+    const value = name === "trusted_open_hosts" ? [...new Set(patch[name])] : patch[name];
+    merged[section] = { ...current, [key]: value };
   }
   try {
-    writeAtomic(path, JSON.stringify(merged, null, 2) + "\n");
+    const text = JSON.stringify(merged, null, 2) + "\n";
+    if (Buffer.byteLength(text) > TEXT_MAX) return failure;
+    writeAtomic(path, text);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code) return failure;
     throw error;
   }
   return { ok: true, config: loadConfig(path, validators) };
-}
-
-/** Reads `~/.agent-office/custom-pricing.json` when present inside `home`; logs and ignores an unreadable or invalid file. */
-export function loadPricingOverrides(home: string, file: string, log: (line: string) => void): PricingOverrides | null {
-  const none: PricingOverrides | null = null;
-  const root = resolve(home);
-  const target = resolve(root, file);
-  if (target !== root && !target.startsWith(`${root}${sep}`)) {
-    log("pricing_overrides_outside_home");
-    return none;
-  }
-  let text: string;
-  try {
-    text = readFileSync(target, "utf8");
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT") log(`pricing_overrides_unreadable ${code ?? "error"}`);
-    return none;
-  }
-  try {
-    const parsed = parsePricingOverrides(JSON.parse(text));
-    if (parsed === null) log("pricing_overrides_invalid");
-    return parsed;
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      log("pricing_overrides_invalid");
-      return none;
-    }
-    throw error;
-  }
 }

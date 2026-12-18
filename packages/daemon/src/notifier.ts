@@ -9,6 +9,7 @@ import { toMs } from "@agent-office/core";
 import type { StandardEvent } from "@agent-office/core";
 import type { Attention, NeedsYouSignal } from "./attention.ts";
 import type { Note } from "./notes.ts";
+import { screenTaskKey } from "./schedule.ts";
 
 export type NotifyRules = {
   waitingUser: boolean;
@@ -32,6 +33,8 @@ export type { Notification };
 
 export type Step = { notifications: Notification[]; /** When a pending wait becomes due, else null. */ dueMs: number | null };
 
+type NoticeSession = Pick<StandardEvent, "session" | "agent" | "parent" | "origin" | "project" | "waiting_on">;
+
 const WAITS: readonly NeedsYouSignal[] = ["approval", "input"];
 
 export class Notifier {
@@ -46,8 +49,9 @@ export class Notifier {
     this.rules = { ...rules };
   }
 
-  setReady(enabled: boolean): void {
-    this.rules.ready = enabled;
+  updateSettings({ ready, screenShare }: NotifyRules): void {
+    this.rules.ready = ready;
+    this.rules.screenShare = screenShare;
   }
 
   /** Marks every entry listed now as already known; notifications start after this. */
@@ -57,7 +61,7 @@ export class Notifier {
   }
 
   /** `taskOf`: a missed scheduled task by its key (its agent and name name the notification). */
-  step(list: Attention, sessionOf: (id: string) => StandardEvent | undefined, nowMs: number, noteOf: (id: string) => Note | undefined = () => undefined, taskOf: (key: string) => { agent: string; name: string | null } | undefined = () => undefined): Step {
+  step(list: Attention, sessionOf: (id: string) => NoticeSession | undefined, nowMs: number, noteOf: (id: string) => Note | undefined = () => undefined, taskOf: (key: string) => { agent: string; name: string | null } | undefined = () => undefined): Step {
     this.noteOf = noteOf;
     this.taskOf = taskOf;
     if (!this.started) return { notifications: [], dueMs: null };
@@ -98,7 +102,7 @@ export class Notifier {
     return signal === "schedule_missed" ? this.rules.scheduleMissed : this.rules[signal];
   }
 
-  private make(id: string, kind: Notification["kind"], signal: Notification["signal"], session: string, since: string, event: StandardEvent | undefined, sessionOf: (id: string) => StandardEvent | undefined, turnS: number | null): Notification {
+  private make(id: string, kind: Notification["kind"], signal: Notification["signal"], session: string, since: string, event: NoticeSession | undefined, sessionOf: (id: string) => NoticeSession | undefined, turnS: number | null): Notification {
     // Children notify under the parent's name.
     const named = event?.parent ? (sessionOf(event.parent) ?? event) : event;
     const hide = this.rules.screenShare;
@@ -122,3 +126,10 @@ export class Notifier {
 }
 
 const idOf = (session: string, signal: string, since: string): string => `${session}|${signal}|${since}`;
+
+/** A missed notice includes the native task id in both its session and its deduplication id. */
+export function notificationForScreen(notice: Notification, maskTaskKey: boolean): Notification {
+  if (!maskTaskKey || notice.signal !== "schedule_missed") return notice;
+  const session = screenTaskKey(notice.session);
+  return { ...notice, session, id: idOf(session, notice.signal, notice.since), title: null };
+}

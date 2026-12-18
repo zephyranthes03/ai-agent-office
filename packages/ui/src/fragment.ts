@@ -6,18 +6,21 @@
 import { TABS } from "./lists.ts";
 import type { Tab } from "./lists.ts";
 
-export type Fragment = { session: string | null; tab: Tab | null; opened: { means: string | null; reason: string | null } | null; notificationsBlocked: boolean | null };
+export type Fragment = { mode: "strip" | "full" | null; session: string | null; tab: Tab | null; opened: { means: string | null; reason: string | null } | null; notificationsBlocked: boolean | null };
 
-/** What `hash` asks for, or null when it names no session, tab or notification state; a tab that is not one of the list's is left out. */
+/** A window mode may travel alone or with a one-shot session, tab or notification action. */
 export function readFragment(hash: string): Fragment | null {
   const params = new URLSearchParams(hash.slice(1));
+  const requested = params.get("mode");
+  const mode = requested === "strip" || requested === "full" ? requested : null;
   const session = params.get("session");
   const tab = params.get("tab");
   const notifications = params.get("notifications");
   const notificationsBlocked = notifications === "blocked" ? true : notifications === "allowed" ? false : null;
-  if (session === null && tab === null && notificationsBlocked === null) return null;
+  if (mode === null && session === null && tab === null && notificationsBlocked === null) return null;
   const means = session === null ? null : params.get("opened");
   return {
+    mode,
     session,
     tab: TABS.includes(tab as Tab) ? (tab as Tab) : null,
     opened: means === null ? null : { means: means === "none" ? null : means, reason: params.get("reason") },

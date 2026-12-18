@@ -9,6 +9,9 @@ import { opencodeReporter } from "./opencode/install.ts";
 import { piReporter } from "./pi/install.ts";
 import hermesDescriptor from "./hermes/descriptor.json" with { type: "json" };
 import openclawDescriptor from "./openclaw/descriptor.json" with { type: "json" };
+import claudeDuetDescriptor from "./claude-duet/descriptor.json" with { type: "json" };
+import dotsDescriptor from "./dots/descriptor.json" with { type: "json" };
+import museDescriptor from "./muse/descriptor.json" with { type: "json" };
 import type { Mapper } from "./hook-common.ts";
 import type { Installer, ReporterInstaller } from "./install-common.ts";
 
@@ -21,6 +24,9 @@ export type { TranscriptMeta } from "./claude-code/transcript-meta.ts";
 export { TRANSCRIPT_META_KEYS, transcriptMeta } from "./claude-code/transcript-meta.ts";
 export { INTERRUPT_MARKERS, interruptedAt } from "./claude-code/interrupt.ts";
 export { transcriptTitle } from "./claude-code/title.ts";
+export { claudeTranscriptBrief } from "./claude-code/brief.ts";
+export { codexRolloutBrief } from "./codex/brief.ts";
+export type { TranscriptBrief } from "./brief-common.ts";
 export type { CodexCursor, CodexLimitRecord, CodexLimitWindow, CodexLog, CodexSample, CodexTokenRecord, CodexTotals } from "./codex/session-log.ts";
 export { codexSamples, parseRollout } from "./codex/session-log.ts";
 export type { CodexTurnMeta } from "./codex/turn-meta.ts";
@@ -33,6 +39,10 @@ export const descriptors = { "claude-code": claudeCodeDescriptor, codex: codexDe
 
 /** The descriptors that may declare a background service, whether or not the agent has hook monitoring yet. */
 export const serviceDescriptors = { codex: codexDescriptor, openclaw: openclawDescriptor, hermes: hermesDescriptor, opencode: opencodeDescriptor } as const;
+
+/** These assistants report via events, emit or MCP. They have no hook mapper or local collector. */
+export const companionDescriptors = { "claude-duet": claudeDuetDescriptor, dots: dotsDescriptor, muse: museDescriptor } as const;
+export const allDescriptors = { ...descriptors, ...serviceDescriptors, ...companionDescriptors } as const;
 
 const mappers: Record<string, Mapper> = { "claude-code": claudeCodeMapper, codex: codexMapper, opencode: opencodeMapper, pi: piMapper };
 

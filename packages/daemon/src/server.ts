@@ -2,20 +2,26 @@
 // `Origin` when a browser sends one), which defeats DNS rebinding; no CORS headers are sent, so web
 // pages cannot read anything. Every route except /v1/health, the launch-code exchange and the UI's
 // static files needs a bearer token. Only the owner token can use /v1/ui/launch, /v1/viewer/*,
-// /v1/hook/* and /v1/events. UI tokens allow reads and local actions (settings, notes, dismiss, open session
+// /v1/hook/*, /v1/events and /v1/mcp. UI tokens allow reads and local actions (settings, notes, dismiss, open session
 // and session/service lifecycle controls). Bodies are at most 16 KiB. Responses carry fixed
 // error codes and never echo what was sent.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { CHALLENGE_PATTERN, DAEMON_PROOF_PREFIX } from "@agent-office/core";
-import type { SceneSettings, SettingsPatch, StandardEvent, Warnings } from "@agent-office/core";
+import { CHALLENGE_PATTERN, DAEMON_PROOF_PREFIX, validBriefId, validChoiceId } from "@agent-office/core";
+import type { ChannelsStatus, StandardEvent, Warnings } from "@agent-office/core";
+import type { SceneSettings, SettingsPatch } from "./config.ts";
+import { attentionForScreen } from "./attention.ts";
 import type { Attention } from "./attention.ts";
-import type { Ingestor, Prepared, Rejection } from "./ingest.ts";
+import type { Ingestor, Prepared } from "./ingest.ts";
 import { parseSettingsPatch } from "./config.ts";
+import { peekParams, validPoll } from "./decisions.ts";
+import { logFailure } from "./files.ts";
+import type { ConnectorRoute } from "./mcp-wiring.ts";
+import { channelsForScreen } from "./mcp-activity.ts";
 import type { Notes } from "./notes.ts";
-import { parseNote } from "./notes.ts";
+import { notificationForScreen } from "./notifier.ts";
 import type { Notification } from "./notifier.ts";
 import type { OpenResult } from "./open.ts";
 import type { UiAuth } from "./ui-auth.ts";
@@ -23,6 +29,7 @@ import type { ViewerAccess } from "./viewer.ts";
 import { createStreams, decodeSegment, readBody, send, sendBodyError, serveUiFile, sseEvent } from "./http.ts";
 import type { UsageCollector } from "./usage.ts";
 import type { Board } from "./board.ts";
+import { maskTaskKey, scheduleForScreen } from "./schedule.ts";
 import type { Schedule } from "./schedule.ts";
 import type { ControlName, ControlReply, ControlsState } from "./controls.ts";
 
@@ -44,7 +51,10 @@ export type ApiDeps = {
   /** The folder of the built browser UI. */
   uiRoot: string;
   /** Opens a session ("unknown": no such session; "busy": an open of it is still running). */
-  openSession: (id: string) => Promise<OpenResult | "unknown" | "busy">;
+  openSession: (id: string, briefId?: string) => Promise<OpenResult | "unknown" | "busy">;
+  mcp: (input: unknown) => object | null;
+  connectors: ConnectorRoute;
+  channels: () => ChannelsStatus;
   /** The viewer listener's pairing and devices; null when the daemon runs without one. */
   viewer: { url: string; access: ViewerAccess } | null;
   notes: Notes;
@@ -59,7 +69,7 @@ export type ApiDeps = {
   controls: { state: () => ControlsState; request: (session: string, control: "stop" | "restart", key: string, instance: unknown) => ControlReply; start: (agent: unknown, cwd: unknown, key: string) => ControlReply ; service: (agent: string, control: ControlName, key: string, instance: unknown) => ControlReply };
 };
 export type { Warnings };
-export type Api = { server: Server; broadcast: (events: StandardEvent[]) => void; broadcastAttention: (list: Attention) => void; broadcastNotification: (notification: Notification) => void; broadcastNotes: (notes: Record<string, unknown>) => void; broadcastSettings: (settings: SceneSettings) => void; broadcastWarnings: (warnings: Warnings) => void; broadcastSchedule: (schedule: Schedule) => void; broadcastControls: (state: ControlsState) => void; shutdown: () => Promise<void> };
+export type Api = { server: Server; broadcast: (events: StandardEvent[]) => void; refreshScreens: () => void; broadcastAttention: (list: Attention) => void; broadcastNotification: (notification: Notification) => void; broadcastNotes: (notes: Record<string, unknown>) => void; broadcastSettings: (settings: SceneSettings) => void; broadcastWarnings: (warnings: Warnings) => void; broadcastSchedule: (schedule: Schedule) => void; broadcastControls: (state: ControlsState) => void; broadcastChannels: () => void; shutdown: () => Promise<void> };
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
@@ -71,20 +81,35 @@ function sendControl(res: ServerResponse, reply: ControlReply): void {
 
 export function createApi(deps: ApiDeps): Api {
   const tokenDigest = digest(deps.token);
-  const streams = createStreams<null>();
+  type Caller = "owner" | "ui";
+  const streams = createStreams<Caller>();
   // A request must arrive within 5 s; the timeout checker runs every second (Node's default is 30 s).
   const server: Server = createHttpServer({ requestTimeout: 5000, headersTimeout: 5000, connectionsCheckingInterval: 1000 });
 
   const port = () => (server.address() as AddressInfo).port;
   const ownHosts = () => [`127.0.0.1:${port()}`, `localhost:${port()}`];
   /** Who presents this bearer token: the owner (the token file), the browser UI, or nobody. */
-  const caller = (header: string | undefined): "owner" | "ui" | null => {
+  const caller = (header: string | undefined): Caller | null => {
     const match = /^Bearer (\S+)$/.exec(header ?? "");
     if (match === null) return null;
     if (timingSafeEqual(digest(match[1]!), tokenDigest)) return "owner";
     return deps.ui.check(match[1]!) ? "ui" : null;
   };
 
+  // The browser and desktop notification links use the same task keys as the owner API.
+  const screenShare = () => deps.settings().screen_share_mode;
+  const attention = (list = deps.attention()) => attentionForScreen(list, maskTaskKey(screenShare()));
+  const schedule = (list = deps.schedule()) => scheduleForScreen(list, screenShare());
+  const channels = () => channelsForScreen(deps.channels(), { screenShare: screenShare() });
+  const channelFrame = () => sseEvent("channels", channels());
+  const screenLists = (who: Caller) => {
+    const lists = sseEvent("sessions", deps.ingestor.sessions()) + sseEvent("attention", attention()) + sseEvent("schedule", schedule());
+    const notes = sseEvent("notes", deps.notes.all());
+    // Keep the UI's notes before sessions and all replacement lists before the settings
+    // frame, so the editor has its restored description when sharing ends.
+    return who === "ui" ? notes + lists : lists + notes;
+  };
+  const controlsForScreen = (state: ControlsState) => deps.settings().screen_share_mode ? { ...state, start: { ...state.start, folders: [] } } : state;
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const host = (req.headers.host ?? "").toLowerCase();
@@ -115,6 +140,28 @@ export function createApi(deps: ApiDeps): Api {
     if (!path.startsWith("/v1/")) return await serveUiFile(req, res, deps.uiRoot, path, method);
     const who = caller(req.headers.authorization);
     if (who === null) return send(res, 401, { error: "unauthorized" });
+    if (path === "/v1/decisions" || path === "/v1/decisions/poll") {
+      if (who !== "owner") return send(res, 403, { error: "forbidden" });
+      const peek = path === "/v1/decisions";
+      if (method !== (peek ? "GET" : "POST")) return send(res, 405, { error: "method_not_allowed" });
+      if (!peek && url.search) return send(res, 400, { error: "invalid_arguments" });
+      const body = peek ? { value: peekParams(url.searchParams) } : await readBody(req, { allowEmpty: true });
+      if ("status" in body) return sendBodyError(res, body);
+      if (!validPoll(body.value)) return send(res, 400, { error: "invalid_arguments" });
+      return send(res, 200, { decisions: deps.ingestor.decisions.poll(body.value) });
+    }
+    if (path.startsWith("/v1/mcp/")) return deps.connectors(req, res, path, who);
+    if (path === "/v1/mcp") {
+      if (method !== "POST") return send(res, 405, { error: "method_not_allowed" });
+      if (who !== "owner") return send(res, 403, { error: "forbidden" });
+      const body = await readBody(req);
+      if ("status" in body) return sendBodyError(res, body);
+      const reply = deps.mcp(body.value);
+      if (reply !== null) return send(res, 200, reply);
+      res.writeHead(204, { "cache-control": "no-store" });
+      res.end();
+      return;
+    }
     if (path === "/v1/ui/launch") {
       // Only a program that read the token file may start a UI session.
       if (method !== "POST") return send(res, 405, { error: "method_not_allowed" });
@@ -161,9 +208,9 @@ export function createApi(deps: ApiDeps): Api {
       if ("status" in body) return sendBodyError(res, body);
       const items = Array.isArray(body.value) ? body.value : [body.value];
       if (items.length === 0 || items.length > EVENTS_MAX) return send(res, 400, { error: "batch_size" });
-      const prepared = items.map((item) => deps.ingestor.prepareEvent(item));
+      const prepared = deps.ingestor.validateBatch(items.map((item) => deps.ingestor.prepareEvent(item)));
       if (!deps.ingestor.apply(prepared.filter((item): item is Prepared => !("code" in item)))) return send(res, 503, { error: "store_unavailable" });
-      const results = prepared.map((item, index) => ("code" in item ? { index, ok: false, error: (item as Rejection).code } : { index, ok: true }));
+      const results = prepared.map((item, index) => ("code" in item ? { index, ok: false, error: item.code } : { index, ok: true }));
       return send(res, 202, { results });
     }
     if (path === "/v1/settings") {
@@ -187,9 +234,7 @@ export function createApi(deps: ApiDeps): Api {
       if (!Object.hasOwn(deps.ingestor.snapshots(), id)) return send(res, 404, { error: "not_found" });
       const body = await readBody(req);
       if ("status" in body) return sendBodyError(res, body);
-      const note = parseNote(body.value);
-      if (note === null) return send(res, 400, { error: "invalid_note" });
-      deps.notes.set(id, note);
+      if (!deps.notes.update(id, body.value)) return send(res, 400, { error: "invalid_note" });
       deps.notesChanged();
       return send(res, 200, { note: deps.notes.get(id) ?? null });
     }
@@ -238,24 +283,44 @@ export function createApi(deps: ApiDeps): Api {
       const value = body.value !== null && typeof body.value === "object" ? (body.value as { agent?: unknown; cwd?: unknown }) : {};
       return sendControl(res, deps.controls.start(value.agent, value.cwd, String(req.headers["idempotency-key"] ?? "")));
     }
-    if (path === "/v1/controls") return method === "GET" ? send(res, 200, deps.controls.state()) : send(res, 405, { error: "method_not_allowed" });
-    const openRoute = /^\/v1\/sessions\/([^/]+)\/open$/.exec(path);
-    if (openRoute) {
-      // The UI's one action: bring the session's window forward or open it again (never an answer to the agent).
+    if (path === "/v1/controls") return method === "GET" ? send(res, 200, controlsForScreen(deps.controls.state())) : send(res, 405, { error: "method_not_allowed" });
+    const briefRoute = /^\/v1\/sessions\/([^/]+)\/(open|briefs\/dismiss|briefs\/decide)$/.exec(path);
+    if (briefRoute) {
       if (method !== "POST") return send(res, 405, { error: "method_not_allowed" });
-      const segment = decodeSegment(openRoute[1]!);
-      if ("problem" in segment) return send(res, 404, { error: "not_found" });
+      const segment = decodeSegment(briefRoute[1]!);
+      if ("problem" in segment || !Object.hasOwn(deps.ingestor.snapshots(), segment.value)) return send(res, 404, { error: "not_found" });
       const id = segment.value;
-      const result = await deps.openSession(id);
+      // A zero-byte POST opens the session as before, or dismisses all unread briefs.
+      const body = await readBody(req, { allowEmpty: true });
+      if ("status" in body) return sendBodyError(res, body);
+      const value = body.value;
+      if (value === null || typeof value !== "object" || Array.isArray(value)) return send(res, 400, { error: "invalid_json" });
+      const briefId = (value as { brief_id?: unknown }).brief_id;
+      if (briefId !== undefined && !validBriefId(briefId)) return send(res, 400, { error: "invalid_brief_id" });
+      if (briefRoute[2] === "briefs/decide") {
+        const choiceId = (value as { choice_id?: unknown }).choice_id;
+        if (briefId === undefined || !validChoiceId(choiceId) || Object.keys(value).length !== 2) {
+          return send(res, 400, { error: "invalid_choice" });
+        }
+        const result = deps.ingestor.decide(id, briefId, choiceId);
+        return "error" in result ? send(res, result.status, { error: result.error }) :
+          send(res, 200, { ok: true, decision: result.decision });
+      }
+      if (briefRoute[2] === "briefs/dismiss") {
+        const remaining = deps.ingestor.dismissBriefs(id, briefId);
+        return remaining === "store_unavailable" ? send(res, 503, { error: remaining }) : send(res, 200, { ok: true, remaining });
+      }
+      const result = await deps.openSession(id, briefId);
       if (result === "unknown") return send(res, 404, { error: "not_found" });
       if (result === "busy") return send(res, 409, { error: "busy" });
-      return send(res, 200, result);
+      // A fallback command can include a "cd" even though opening the session must use its real cwd.
+      return send(res, 200, deps.settings().screen_share_mode ? { ...result, command: null } : result);
     }
     if (path === "/v1/usage") {
       if (method !== "GET") return send(res, 405, { error: "method_not_allowed" });
       const days = Number(url.searchParams.get("days") ?? "7");
       if (!Number.isInteger(days) || days < 1 || days > 400) return send(res, 400, { error: "days" });
-      return send(res, 200, deps.usage.usage(days));
+      return send(res, 200, deps.usage.usage(days, screenShare()));
     }
     if (path === "/v1/board") {
       if (method !== "GET") return send(res, 405, { error: "method_not_allowed" });
@@ -273,22 +338,23 @@ export function createApi(deps: ApiDeps): Api {
     }
     if (path === "/v1/attention") {
       if (method !== "GET") return send(res, 405, { error: "method_not_allowed" });
-      return send(res, 200, deps.attention());
+      return send(res, 200, attention());
     }
     if (path === "/v1/schedule") {
       if (method !== "GET") return send(res, 405, { error: "method_not_allowed" });
-      return send(res, 200, deps.schedule());
+      return send(res, 200, schedule());
     }
+    if (path === "/v1/channels") return method === "GET" ? send(res, 200, channels()) : send(res, 405, { error: "method_not_allowed" });
     if (path === "/v1/stream") {
       if (method !== "GET") return send(res, 405, { error: "method_not_allowed" });
-      return streams.open(req, res, null, sseEvent("sessions", deps.ingestor.sessions()) + sseEvent("attention", deps.attention()) + sseEvent("schedule", deps.schedule()) + sseEvent("notes", deps.notes.all()) + sseEvent("settings", deps.settings()) + sseEvent("warnings", deps.warnings()) + sseEvent("controls", deps.controls.state()));
+      return streams.open(req, res, who, screenLists(who) + sseEvent("settings", deps.settings()) + sseEvent("warnings", deps.warnings()) + sseEvent("controls", controlsForScreen(deps.controls.state())) + channelFrame());
     }
     return send(res, 404, { error: "not_found" });
   }
 
   server.on("request", (req: IncomingMessage, res: ServerResponse) => {
     handle(req, res).catch((error: unknown) => {
-      deps.log(`request_failed ${(error as Error).name}`);
+      logFailure(deps.log, "request", error);
       if (!res.headersSent) send(res, 500, { error: "internal" });
       else res.destroy();
     });
@@ -299,14 +365,22 @@ export function createApi(deps: ApiDeps): Api {
 
   return {
     server,
+    refreshScreens() {
+      const controls = controlsForScreen(deps.controls.state());
+      const replacement = channelFrame() + sseEvent("settings", deps.settings()) + sseEvent("controls", controls);
+      streams.send((who) => screenLists(who) + replacement);
+    },
+    broadcastChannels() {
+      streams.send(channelFrame());
+    },
     broadcast(events) {
       for (const event of events) streams.send(sseEvent("session", event));
     },
     broadcastAttention(list) {
-      streams.send(sseEvent("attention", list));
+      streams.send(sseEvent("attention", attention(list)));
     },
     broadcastNotification(notification) {
-      streams.send(sseEvent("notification", notification));
+      streams.send(sseEvent("notification", notificationForScreen(notification, maskTaskKey(screenShare()))));
     },
     broadcastNotes(notes) {
       streams.send(sseEvent("notes", notes));
@@ -317,16 +391,17 @@ export function createApi(deps: ApiDeps): Api {
     broadcastWarnings(warnings) {
       streams.send(sseEvent("warnings", warnings));
     },
-    broadcastSchedule(schedule) {
-      streams.send(sseEvent("schedule", schedule));
+    broadcastSchedule(list) {
+      streams.send(sseEvent("schedule", schedule(list)));
     },
     broadcastControls(state) {
-      streams.send(sseEvent("controls", state));
+      streams.send(sseEvent("controls", controlsForScreen(state)));
     },
     /** Stops listening and ends every connection, including streams and half-sent requests. */
     shutdown() {
       streams.close();
       streams.stop();
+      if (!server.listening) return Promise.resolve();
       const closed = new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
       server.closeAllConnections();
       return closed;

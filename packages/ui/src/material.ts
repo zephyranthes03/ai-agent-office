@@ -25,7 +25,7 @@ export function clothingWeight(species: string, r: number, g: number, b: number)
   if (species === "rabbit") return rise(245, 258, hue) * (1 - rise(297, 310, hue)) * rise(0.08, 0.16, saturation);
   if (species === "fox") return rise(160, 175, hue) * (1 - rise(210, 225, hue)) * rise(0.08, 0.15, saturation);
   if (species === "panda") return rise(19, 24, hue) * (1 - rise(42, 50, hue)) * rise(0.25, 0.38, saturation);
-  if (species === "hedgehog") return rise(3, 9, hue) * (1 - rise(22, 28, hue)) * rise(0.3, 0.45, saturation);
+  if (species === "hedgehog") return (1 - rise(15, 21, hue)) * rise(0.24, 0.36, saturation);
   throw new Error(`Unknown garment material: ${species}`);
 }
 

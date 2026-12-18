@@ -1,5 +1,9 @@
 // `states` section of the user configuration: thresholds the reducer reads (§2 of the state rules).
 
+export const DEFAULT_SPECIES: Record<string, string> = {
+  "claude-code": "cat", codex: "otter", "claude-duet": "fox", dots: "bird", muse: "rabbit",
+};
+
 export type StatesConfig = {
   done_hold_s: number;
   cancelled_hold_s: number;

@@ -1,0 +1,825 @@
+{
+  "version": 1,
+  "width": 1344,
+  "height": 756,
+  "coordinateSystem": "Source image pixels, origin top left, +y down. Rectangles and slices are half-open. normalizedAnchors = (point - rect origin) / rect size. Separate layers use rect-local pixels.",
+  "cropPolicy": "solidBounds encloses alpha >= 16. rect adds 8 px. connectedAlphaPixels counts the largest 4-connected component at 16. alphaPixels includes multipart items.",
+  "frames": {
+    "vipDesk": {
+      "deskTopY": 177,
+      "foregroundY": 201,
+      "anchors": {
+        "surfaceCenter": {
+          "x": 268,
+          "y": 176
+        },
+        "deskLampMount": {
+          "x": 392,
+          "y": 147
+        },
+        "groundBottom": {
+          "x": 192,
+          "y": 334
+        }
+      },
+      "surfacePolygon": [
+        {
+          "x": 99,
+          "y": 176
+        },
+        {
+          "x": 173,
+          "y": 161
+        },
+        {
+          "x": 192,
+          "y": 170
+        },
+        {
+          "x": 213,
+          "y": 171
+        },
+        {
+          "x": 336,
+          "y": 149
+        },
+        {
+          "x": 344,
+          "y": 144
+        },
+        {
+          "x": 325,
+          "y": 134
+        },
+        {
+          "x": 392,
+          "y": 122
+        },
+        {
+          "x": 427,
+          "y": 137
+        },
+        {
+          "x": 437,
+          "y": 150
+        },
+        {
+          "x": 424,
+          "y": 163
+        },
+        {
+          "x": 377,
+          "y": 174
+        },
+        {
+          "x": 231,
+          "y": 200
+        },
+        {
+          "x": 179,
+          "y": 201
+        },
+        {
+          "x": 140,
+          "y": 195
+        }
+      ],
+      "rect": {
+        "x": 89,
+        "y": 114,
+        "width": 357,
+        "height": 229
+      },
+      "solidBounds": {
+        "x": 97,
+        "y": 122,
+        "width": 341,
+        "height": 213
+      },
+      "connectedAlphaPixels": 52944,
+      "alphaPixels": 52944,
+      "normalizedAnchors": {
+        "surfaceCenter": {
+          "x": 0.501401,
+          "y": 0.270742
+        },
+        "deskLampMount": {
+          "x": 0.848739,
+          "y": 0.144105
+        },
+        "groundBottom": {
+          "x": 0.288515,
+          "y": 0.960699
+        }
+      },
+      "image": "furniture-core-v5.png"
+    },
+    "vipVisitorChair": {
+      "foregroundY": 254,
+      "anchors": {
+        "seat": {
+          "x": 663,
+          "y": 228
+        },
+        "groundBottom": {
+          "x": 686,
+          "y": 355
+        }
+      },
+      "surfacePolygon": [
+        {
+          "x": 584,
+          "y": 225
+        },
+        {
+          "x": 636,
+          "y": 204
+        },
+        {
+          "x": 730,
+          "y": 219
+        },
+        {
+          "x": 739,
+          "y": 233
+        },
+        {
+          "x": 689,
+          "y": 254
+        },
+        {
+          "x": 629,
+          "y": 245
+        }
+      ],
+      "rect": {
+        "x": 571,
+        "y": 86,
+        "width": 201,
+        "height": 278
+      },
+      "solidBounds": {
+        "x": 579,
+        "y": 94,
+        "width": 185,
+        "height": 262
+      },
+      "connectedAlphaPixels": 23708,
+      "alphaPixels": 23708,
+      "normalizedAnchors": {
+        "seat": {
+          "x": 0.457711,
+          "y": 0.510791
+        },
+        "groundBottom": {
+          "x": 0.572139,
+          "y": 0.967626
+        }
+      },
+      "image": "furniture-core-v5.png"
+    },
+    "armchair": {
+      "foregroundY": 218,
+      "anchors": {
+        "seat": {
+          "x": 1102,
+          "y": 231
+        },
+        "groundBottom": {
+          "x": 1050,
+          "y": 349
+        }
+      },
+      "foregroundImage": "armchair-front-arm-v5.png",
+      "surfacePolygon": [
+        {
+          "x": 1049,
+          "y": 219
+        },
+        {
+          "x": 1114,
+          "y": 210
+        },
+        {
+          "x": 1128,
+          "y": 212
+        },
+        {
+          "x": 1177,
+          "y": 239
+        },
+        {
+          "x": 1179,
+          "y": 244
+        },
+        {
+          "x": 1062,
+          "y": 262
+        },
+        {
+          "x": 1058,
+          "y": 239
+        }
+      ],
+      "rect": {
+        "x": 947,
+        "y": 84,
+        "width": 275,
+        "height": 275
+      },
+      "solidBounds": {
+        "x": 955,
+        "y": 92,
+        "width": 259,
+        "height": 259
+      },
+      "connectedAlphaPixels": 45166,
+      "alphaPixels": 45166,
+      "normalizedAnchors": {
+        "seat": {
+          "x": 0.563636,
+          "y": 0.534545
+        },
+        "groundBottom": {
+          "x": 0.374545,
+          "y": 0.963636
+        }
+      },
+      "image": "furniture-core-v5.png"
+    },
+    "deskLamp": {
+      "anchors": {
+        "bulbAnchor": {
+          "x": 311,
+          "y": 516
+        },
+        "groundBottom": {
+          "x": 247,
+          "y": 676
+        }
+      },
+      "rect": {
+        "x": 177,
+        "y": 424,
+        "width": 187,
+        "height": 261
+      },
+      "solidBounds": {
+        "x": 185,
+        "y": 432,
+        "width": 171,
+        "height": 245
+      },
+      "connectedAlphaPixels": 12246,
+      "alphaPixels": 12246,
+      "normalizedAnchors": {
+        "bulbAnchor": {
+          "x": 0.716578,
+          "y": 0.35249
+        },
+        "groundBottom": {
+          "x": 0.374332,
+          "y": 0.965517
+        }
+      },
+      "image": "furniture-core-v5.png"
+    },
+    "vipShelf": {
+      "anchors": {
+        "wallMountAnchor": {
+          "x": 646,
+          "y": 556
+        }
+      },
+      "surfacePolygon": [
+        {
+          "x": 518,
+          "y": 581
+        },
+        {
+          "x": 774,
+          "y": 532
+        },
+        {
+          "x": 825,
+          "y": 556
+        },
+        {
+          "x": 572,
+          "y": 609
+        }
+      ],
+      "rect": {
+        "x": 509,
+        "y": 445,
+        "width": 326,
+        "height": 228
+      },
+      "solidBounds": {
+        "x": 517,
+        "y": 453,
+        "width": 310,
+        "height": 212
+      },
+      "connectedAlphaPixels": 28187,
+      "alphaPixels": 28187,
+      "normalizedAnchors": {
+        "wallMountAnchor": {
+          "x": 0.420245,
+          "y": 0.486842
+        }
+      },
+      "image": "furniture-core-v5.png"
+    },
+    "vipGlassRailing": {
+      "foregroundY": 652,
+      "layerImage": "vip-glass-railing-v5.png",
+      "anchors": {
+        "leftClamp": {
+          "x": 989,
+          "y": 652
+        },
+        "rightClamp": {
+          "x": 1182,
+          "y": 609
+        },
+        "groundBottom": {
+          "x": 986,
+          "y": 667
+        }
+      },
+      "glassAlphaRange": [
+        95,
+        125
+      ],
+      "glassBounds": {
+        "x": 950,
+        "y": 457,
+        "width": 268,
+        "height": 193
+      },
+      "glassPolygon": [
+        {
+          "x": 950,
+          "y": 518
+        },
+        {
+          "x": 952,
+          "y": 512
+        },
+        {
+          "x": 955,
+          "y": 508
+        },
+        {
+          "x": 959,
+          "y": 505
+        },
+        {
+          "x": 964,
+          "y": 504
+        },
+        {
+          "x": 1204,
+          "y": 458
+        },
+        {
+          "x": 1211,
+          "y": 457
+        },
+        {
+          "x": 1216,
+          "y": 459
+        },
+        {
+          "x": 1218,
+          "y": 464
+        },
+        {
+          "x": 1216,
+          "y": 585
+        },
+        {
+          "x": 1215,
+          "y": 590
+        },
+        {
+          "x": 1211,
+          "y": 594
+        },
+        {
+          "x": 1206,
+          "y": 596
+        },
+        {
+          "x": 1193,
+          "y": 600
+        },
+        {
+          "x": 1193,
+          "y": 585
+        },
+        {
+          "x": 1186,
+          "y": 581
+        },
+        {
+          "x": 1171,
+          "y": 584
+        },
+        {
+          "x": 1169,
+          "y": 586
+        },
+        {
+          "x": 1169,
+          "y": 604
+        },
+        {
+          "x": 1004,
+          "y": 640
+        },
+        {
+          "x": 1004,
+          "y": 626
+        },
+        {
+          "x": 996,
+          "y": 622
+        },
+        {
+          "x": 981,
+          "y": 625
+        },
+        {
+          "x": 979,
+          "y": 627
+        },
+        {
+          "x": 979,
+          "y": 646
+        },
+        {
+          "x": 961,
+          "y": 650
+        },
+        {
+          "x": 955,
+          "y": 650
+        },
+        {
+          "x": 952,
+          "y": 646
+        },
+        {
+          "x": 951,
+          "y": 637
+        }
+      ],
+      "rect": {
+        "x": 936,
+        "y": 445,
+        "width": 294,
+        "height": 232
+      },
+      "solidBounds": {
+        "x": 944,
+        "y": 453,
+        "width": 278,
+        "height": 216
+      },
+      "connectedAlphaPixels": 42916,
+      "alphaPixels": 42916,
+      "normalizedAnchors": {
+        "leftClamp": {
+          "x": 0.180272,
+          "y": 0.892241
+        },
+        "rightClamp": {
+          "x": 0.836735,
+          "y": 0.706897
+        },
+        "groundBottom": {
+          "x": 0.170068,
+          "y": 0.956897
+        }
+      },
+      "image": "furniture-core-v5.png"
+    },
+    "pantryCounter": {
+      "counterTopY": 224,
+      "foregroundY": 235,
+      "anchors": {
+        "espressoSpout": {
+          "x": 543,
+          "y": 175
+        },
+        "dripTray": {
+          "x": 543,
+          "y": 193
+        },
+        "surfaceCenter": {
+          "x": 426,
+          "y": 209
+        },
+        "groundBottom": {
+          "x": 204,
+          "y": 381
+        }
+      },
+      "surfacePolygon": [
+        {
+          "x": 211,
+          "y": 191
+        },
+        {
+          "x": 613,
+          "y": 191
+        },
+        {
+          "x": 631,
+          "y": 224
+        },
+        {
+          "x": 191,
+          "y": 224
+        }
+      ],
+      "rect": {
+        "x": 182,
+        "y": 67,
+        "width": 458,
+        "height": 323
+      },
+      "solidBounds": {
+        "x": 190,
+        "y": 75,
+        "width": 442,
+        "height": 307
+      },
+      "connectedAlphaPixels": 97006,
+      "alphaPixels": 97006,
+      "normalizedAnchors": {
+        "espressoSpout": {
+          "x": 0.78821,
+          "y": 0.334365
+        },
+        "dripTray": {
+          "x": 0.78821,
+          "y": 0.390093
+        },
+        "surfaceCenter": {
+          "x": 0.532751,
+          "y": 0.439628
+        },
+        "groundBottom": {
+          "x": 0.048035,
+          "y": 0.972136
+        }
+      },
+      "image": "furniture-pantry-v5.png"
+    },
+    "pantryShelves": {
+      "anchors": {
+        "wallMountAnchor": {
+          "x": 963,
+          "y": 181
+        },
+        "lowerMountAnchor": {
+          "x": 963,
+          "y": 278
+        }
+      },
+      "surfacePolygon": [
+        {
+          "x": 811,
+          "y": 173
+        },
+        {
+          "x": 1114,
+          "y": 173
+        },
+        {
+          "x": 1125,
+          "y": 189
+        },
+        {
+          "x": 801,
+          "y": 189
+        }
+      ],
+      "lowerSurfacePolygon": [
+        {
+          "x": 811,
+          "y": 269
+        },
+        {
+          "x": 1114,
+          "y": 269
+        },
+        {
+          "x": 1124,
+          "y": 289
+        },
+        {
+          "x": 802,
+          "y": 289
+        }
+      ],
+      "rect": {
+        "x": 793,
+        "y": 94,
+        "width": 358,
+        "height": 216
+      },
+      "solidBounds": {
+        "x": 801,
+        "y": 102,
+        "width": 342,
+        "height": 200
+      },
+      "connectedAlphaPixels": 21387,
+      "alphaPixels": 39242,
+      "normalizedAnchors": {
+        "wallMountAnchor": {
+          "x": 0.47486,
+          "y": 0.402778
+        },
+        "lowerMountAnchor": {
+          "x": 0.47486,
+          "y": 0.851852
+        }
+      },
+      "image": "furniture-pantry-v5.png"
+    },
+    "bistroTable": {
+      "foregroundY": 519,
+      "anchors": {
+        "tableTopCenter": {
+          "x": 328,
+          "y": 488
+        },
+        "groundBottom": {
+          "x": 331,
+          "y": 692
+        }
+      },
+      "surfacePolygon": [
+        {
+          "x": 215,
+          "y": 488
+        },
+        {
+          "x": 229,
+          "y": 474
+        },
+        {
+          "x": 269,
+          "y": 462
+        },
+        {
+          "x": 328,
+          "y": 457
+        },
+        {
+          "x": 386,
+          "y": 462
+        },
+        {
+          "x": 427,
+          "y": 474
+        },
+        {
+          "x": 442,
+          "y": 488
+        },
+        {
+          "x": 428,
+          "y": 502
+        },
+        {
+          "x": 386,
+          "y": 514
+        },
+        {
+          "x": 328,
+          "y": 519
+        },
+        {
+          "x": 269,
+          "y": 514
+        },
+        {
+          "x": 229,
+          "y": 502
+        }
+      ],
+      "rect": {
+        "x": 206,
+        "y": 449,
+        "width": 245,
+        "height": 252
+      },
+      "solidBounds": {
+        "x": 214,
+        "y": 457,
+        "width": 229,
+        "height": 236
+      },
+      "connectedAlphaPixels": 24006,
+      "alphaPixels": 24006,
+      "normalizedAnchors": {
+        "tableTopCenter": {
+          "x": 0.497959,
+          "y": 0.154762
+        },
+        "groundBottom": {
+          "x": 0.510204,
+          "y": 0.964286
+        }
+      },
+      "image": "furniture-pantry-v5.png"
+    },
+    "stoolWood": {
+      "foregroundY": 517,
+      "anchors": {
+        "seat": {
+          "x": 672,
+          "y": 497
+        },
+        "groundBottom": {
+          "x": 689,
+          "y": 692
+        }
+      },
+      "rect": {
+        "x": 582,
+        "y": 470,
+        "width": 180,
+        "height": 232
+      },
+      "solidBounds": {
+        "x": 590,
+        "y": 478,
+        "width": 164,
+        "height": 216
+      },
+      "connectedAlphaPixels": 18149,
+      "alphaPixels": 18149,
+      "normalizedAnchors": {
+        "seat": {
+          "x": 0.5,
+          "y": 0.116379
+        },
+        "groundBottom": {
+          "x": 0.594444,
+          "y": 0.956897
+        }
+      },
+      "image": "furniture-pantry-v5.png"
+    },
+    "stoolCushion": {
+      "foregroundY": 531,
+      "anchors": {
+        "seat": {
+          "x": 1015,
+          "y": 507
+        },
+        "groundBottom": {
+          "x": 1032,
+          "y": 693
+        }
+      },
+      "rect": {
+        "x": 926,
+        "y": 476,
+        "width": 176,
+        "height": 226
+      },
+      "solidBounds": {
+        "x": 934,
+        "y": 484,
+        "width": 160,
+        "height": 210
+      },
+      "connectedAlphaPixels": 20210,
+      "alphaPixels": 20210,
+      "normalizedAnchors": {
+        "seat": {
+          "x": 0.505682,
+          "y": 0.137168
+        },
+        "groundBottom": {
+          "x": 0.602273,
+          "y": 0.960177
+        }
+      },
+      "image": "furniture-pantry-v5.png"
+    }
+  },
+  "images": [
+    "furniture-core-v5.png",
+    "furniture-pantry-v5.png"
+  ],
+  "anchorPolicy": "groundBottom is a visible contact on the nearest foot or base. deskTopY crosses the work area, counterTopY is the front lip. espressoSpout is centred on the lower chrome lip directly above dripTray. Draw the arm layer at the armchair rect origin after the sitter. The railing layer replaces its atlas crop."
+}

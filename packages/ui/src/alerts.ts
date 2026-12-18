@@ -40,6 +40,7 @@ export function createAlerts(deps: AlertsDeps) {
   const buffers = new Map<string, Promise<AudioBuffer>>();
   let lastSound = Number.NEGATIVE_INFINITY;
   let shown: Notice | null = null;
+  let wasSharing = false;
 
   const banner = byId("alert-banner");
   const soundButton = byId<HTMLButtonElement>("alert-sound");
@@ -126,8 +127,16 @@ export function createAlerts(deps: AlertsDeps) {
       play(species).catch((error: unknown) => console.warn("agent-office: notification sound failed", error));
       navigator.vibrate?.(VIBRATION);
     },
-    /** The owner's settings: which sound notifications make. */
+    /** A banner from before screen sharing can still name a project or tool target. */
     settings(settings: Settings): void {
+      const sharing = settings.screen_share_mode === true;
+      if (sharing && !wasSharing) {
+        shown = null;
+        renderBanner();
+        byId("alert-title").textContent = "";
+        byId("alert-body").textContent = "";
+      }
+      wasSharing = sharing;
       choice = settings.notification_sound ?? "chime";
       renderSound();
     },

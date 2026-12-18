@@ -1,0 +1,390 @@
+{
+  "version": 1,
+  "width": 1344,
+  "height": 756,
+  "coordinateSystem": "Source image pixels, origin top left, +y down. Rectangles and slices are half-open. normalizedAnchors = (point - rect origin) / rect size. Separate layers use rect-local pixels.",
+  "cropPolicy": "solidBounds encloses alpha >= 16. rect adds 8 px. connectedAlphaPixels counts the largest 4-connected component at 16. alphaPixels includes multipart items.",
+  "frames": {
+    "vipSignboard": {
+      "displayRect": {
+        "x": 191,
+        "y": 100,
+        "width": 150,
+        "height": 86
+      },
+      "anchors": {
+        "mountAnchor": {
+          "x": 266,
+          "y": 143
+        }
+      },
+      "rect": {
+        "x": 169,
+        "y": 79,
+        "width": 193,
+        "height": 127
+      },
+      "solidBounds": {
+        "x": 177,
+        "y": 87,
+        "width": 177,
+        "height": 111
+      },
+      "connectedAlphaPixels": 19091,
+      "alphaPixels": 19091,
+      "normalizedAnchors": {
+        "mountAnchor": {
+          "x": 0.502591,
+          "y": 0.503937
+        }
+      }
+    },
+    "vipInbox": {
+      "hitbox": {
+        "x": 601,
+        "y": 60,
+        "width": 142,
+        "height": 165
+      },
+      "anchors": {
+        "mountAnchor": {
+          "x": 672,
+          "y": 142
+        },
+        "slot": {
+          "x": 671,
+          "y": 121
+        }
+      },
+      "rect": {
+        "x": 591,
+        "y": 50,
+        "width": 162,
+        "height": 184
+      },
+      "solidBounds": {
+        "x": 599,
+        "y": 58,
+        "width": 146,
+        "height": 168
+      },
+      "connectedAlphaPixels": 23898,
+      "alphaPixels": 23898,
+      "normalizedAnchors": {
+        "mountAnchor": {
+          "x": 0.5,
+          "y": 0.5
+        },
+        "slot": {
+          "x": 0.493827,
+          "y": 0.38587
+        }
+      }
+    },
+    "monthlyFlowBoard": {
+      "innerRect": {
+        "x": 979,
+        "y": 76,
+        "width": 199,
+        "height": 131
+      },
+      "hitbox": {
+        "x": 964,
+        "y": 60,
+        "width": 228,
+        "height": 166
+      },
+      "anchors": {
+        "mountAnchor": {
+          "x": 1078,
+          "y": 140
+        }
+      },
+      "rect": {
+        "x": 954,
+        "y": 51,
+        "width": 247,
+        "height": 183
+      },
+      "solidBounds": {
+        "x": 962,
+        "y": 59,
+        "width": 231,
+        "height": 167
+      },
+      "connectedAlphaPixels": 37809,
+      "alphaPixels": 37809,
+      "normalizedAnchors": {
+        "mountAnchor": {
+          "x": 0.502024,
+          "y": 0.486339
+        }
+      }
+    },
+    "mcpChannelsBoard": {
+      "innerRect": {
+        "x": 142,
+        "y": 300,
+        "width": 249,
+        "height": 153
+      },
+      "warningChipRect": {
+        "x": 326,
+        "y": 308,
+        "width": 57,
+        "height": 24
+      },
+      "hitbox": {
+        "x": 127,
+        "y": 285,
+        "width": 278,
+        "height": 187
+      },
+      "anchors": {
+        "mountAnchor": {
+          "x": 266,
+          "y": 376
+        }
+      },
+      "rect": {
+        "x": 118,
+        "y": 276,
+        "width": 296,
+        "height": 204
+      },
+      "solidBounds": {
+        "x": 126,
+        "y": 284,
+        "width": 280,
+        "height": 188
+      },
+      "connectedAlphaPixels": 52156,
+      "alphaPixels": 52156,
+      "normalizedAnchors": {
+        "mountAnchor": {
+          "x": 0.5,
+          "y": 0.490196
+        }
+      }
+    },
+    "scheduleBoard": {
+      "innerRect": {
+        "x": 567,
+        "y": 305,
+        "width": 211,
+        "height": 147
+      },
+      "hitbox": {
+        "x": 554,
+        "y": 291,
+        "width": 236,
+        "height": 174
+      },
+      "anchors": {
+        "mountAnchor": {
+          "x": 672,
+          "y": 378
+        }
+      },
+      "noteExclusions": [
+        {
+          "x": 578,
+          "y": 317,
+          "width": 52,
+          "height": 54
+        },
+        {
+          "x": 715,
+          "y": 317,
+          "width": 53,
+          "height": 54
+        },
+        {
+          "x": 713,
+          "y": 390,
+          "width": 53,
+          "height": 55
+        }
+      ],
+      "rect": {
+        "x": 544,
+        "y": 282,
+        "width": 255,
+        "height": 192
+      },
+      "solidBounds": {
+        "x": 552,
+        "y": 290,
+        "width": 239,
+        "height": 176
+      },
+      "connectedAlphaPixels": 41655,
+      "alphaPixels": 41655,
+      "normalizedAnchors": {
+        "mountAnchor": {
+          "x": 0.501961,
+          "y": 0.5
+        }
+      }
+    },
+    "wallClock": {
+      "anchors": {
+        "dialCenter": {
+          "x": 1078,
+          "y": 378
+        }
+      },
+      "dialRadius": 69,
+      "hitbox": {
+        "x": 996,
+        "y": 296,
+        "width": 164,
+        "height": 165
+      },
+      "rect": {
+        "x": 987,
+        "y": 287,
+        "width": 182,
+        "height": 182
+      },
+      "solidBounds": {
+        "x": 995,
+        "y": 295,
+        "width": 166,
+        "height": 166
+      },
+      "connectedAlphaPixels": 21625,
+      "alphaPixels": 21625,
+      "normalizedAnchors": {
+        "dialCenter": {
+          "x": 0.5,
+          "y": 0.5
+        }
+      }
+    },
+    "trophyCabinet": {
+      "upperShowcaseHitbox": {
+        "x": 182,
+        "y": 527,
+        "width": 168,
+        "height": 87
+      },
+      "lowerDrawersHitbox": {
+        "x": 183,
+        "y": 615,
+        "width": 166,
+        "height": 84
+      },
+      "rect": {
+        "x": 173,
+        "y": 518,
+        "width": 186,
+        "height": 212
+      },
+      "solidBounds": {
+        "x": 181,
+        "y": 526,
+        "width": 170,
+        "height": 196
+      },
+      "connectedAlphaPixels": 31106,
+      "alphaPixels": 31106,
+      "anchors": {
+        "groundBottom": {
+          "x": 191,
+          "y": 720
+        }
+      },
+      "normalizedAnchors": {
+        "groundBottom": {
+          "x": 0.096774,
+          "y": 0.95283
+        }
+      }
+    },
+    "quotaConsole": {
+      "screenRect": {
+        "x": 607,
+        "y": 553,
+        "width": 129,
+        "height": 56
+      },
+      "faceplateRect": {
+        "x": 597,
+        "y": 545,
+        "width": 149,
+        "height": 72
+      },
+      "hitbox": {
+        "x": 588,
+        "y": 527,
+        "width": 168,
+        "height": 193
+      },
+      "rect": {
+        "x": 579,
+        "y": 518,
+        "width": 185,
+        "height": 211
+      },
+      "solidBounds": {
+        "x": 587,
+        "y": 526,
+        "width": 169,
+        "height": 195
+      },
+      "connectedAlphaPixels": 30241,
+      "alphaPixels": 30241,
+      "anchors": {
+        "groundBottom": {
+          "x": 603,
+          "y": 719
+        }
+      },
+      "normalizedAnchors": {
+        "groundBottom": {
+          "x": 0.12973,
+          "y": 0.952607
+        }
+      }
+    },
+    "wallSconce": {
+      "anchors": {
+        "mountAnchor": {
+          "x": 1134,
+          "y": 628
+        },
+        "bulbAnchor": {
+          "x": 1045,
+          "y": 670
+        }
+      },
+      "rect": {
+        "x": 986,
+        "y": 543,
+        "width": 183,
+        "height": 155
+      },
+      "solidBounds": {
+        "x": 994,
+        "y": 551,
+        "width": 167,
+        "height": 139
+      },
+      "connectedAlphaPixels": 10710,
+      "alphaPixels": 10710,
+      "normalizedAnchors": {
+        "mountAnchor": {
+          "x": 0.808743,
+          "y": 0.548387
+        },
+        "bulbAnchor": {
+          "x": 0.322404,
+          "y": 0.819355
+        }
+      }
+    }
+  },
+  "image": "wall-boards-v5.png",
+  "regionPolicy": "warningChipRect is reserved space inside the blank board. noteExclusions are the three pinned notes on the schedule board."
+}

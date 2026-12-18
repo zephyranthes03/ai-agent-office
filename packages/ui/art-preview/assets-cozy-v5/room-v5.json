@@ -1,0 +1,240 @@
+{
+  "version": 1,
+  "image": "room-v5.png",
+  "width": 1344,
+  "height": 756,
+  "size": [
+    1344,
+    756
+  ],
+  "coordinateSystem": "Source image pixels, origin top left, +y down. Rectangles and slices are half-open. normalizedAnchors = (point - rect origin) / rect size. Separate layers use rect-local pixels.",
+  "solidBounds": {
+    "x": 75,
+    "y": 139,
+    "width": 1186,
+    "height": 510
+  },
+  "baseTrayBounds": {
+    "x": 75,
+    "y": 436,
+    "width": 1186,
+    "height": 213
+  },
+  "rearWallRect": {
+    "x": 247,
+    "y": 146,
+    "width": 766,
+    "height": 246
+  },
+  "rearWallSafeRect": {
+    "x": 248,
+    "y": 147,
+    "width": 763,
+    "height": 213
+  },
+  "leftWallCorner": {
+    "x": 197,
+    "y": 392
+  },
+  "leftWallTopCorner": {
+    "x": 191,
+    "y": 162
+  },
+  "leftWallReturn": [
+    {
+      "x": 191,
+      "y": 162
+    },
+    {
+      "x": 207,
+      "y": 154
+    },
+    {
+      "x": 225,
+      "y": 149
+    },
+    {
+      "x": 247,
+      "y": 146
+    },
+    {
+      "x": 247,
+      "y": 373
+    },
+    {
+      "x": 223,
+      "y": 377
+    },
+    {
+      "x": 208,
+      "y": 382
+    },
+    {
+      "x": 197,
+      "y": 392
+    }
+  ],
+  "rightWallPolygon": [
+    {
+      "x": 1018,
+      "y": 146
+    },
+    {
+      "x": 1171,
+      "y": 212
+    },
+    {
+      "x": 1217,
+      "y": 297
+    },
+    {
+      "x": 1209,
+      "y": 596
+    },
+    {
+      "x": 1160,
+      "y": 484
+    },
+    {
+      "x": 1011,
+      "y": 403
+    }
+  ],
+  "mainFloorRect": {
+    "x": 110,
+    "y": 403,
+    "width": 1100,
+    "height": 194
+  },
+  "mainFloorSafeRect": {
+    "x": 458,
+    "y": 406,
+    "width": 552,
+    "height": 190
+  },
+  "mainFloorPolygon": [
+    {
+      "x": 455,
+      "y": 403
+    },
+    {
+      "x": 1011,
+      "y": 403
+    },
+    {
+      "x": 1160,
+      "y": 484
+    },
+    {
+      "x": 1209,
+      "y": 597
+    },
+    {
+      "x": 176,
+      "y": 597
+    },
+    {
+      "x": 144,
+      "y": 595
+    },
+    {
+      "x": 123,
+      "y": 590
+    },
+    {
+      "x": 111,
+      "y": 582
+    },
+    {
+      "x": 110,
+      "y": 570
+    },
+    {
+      "x": 149,
+      "y": 483
+    },
+    {
+      "x": 436,
+      "y": 483
+    }
+  ],
+  "vipDeckTopRect": {
+    "x": 174,
+    "y": 373,
+    "width": 258,
+    "height": 75
+  },
+  "vipDeckTopPolygon": [
+    {
+      "x": 174,
+      "y": 448
+    },
+    {
+      "x": 197,
+      "y": 392
+    },
+    {
+      "x": 206,
+      "y": 383
+    },
+    {
+      "x": 222,
+      "y": 377
+    },
+    {
+      "x": 249,
+      "y": 373
+    },
+    {
+      "x": 432,
+      "y": 373
+    },
+    {
+      "x": 412,
+      "y": 448
+    }
+  ],
+  "vipDeckStep1Rect": {
+    "x": 174,
+    "y": 448,
+    "width": 238,
+    "height": 14
+  },
+  "vipDeckStep2Rect": {
+    "x": 168,
+    "y": 469,
+    "width": 269,
+    "height": 14
+  },
+  "vipDeckTreadPolygon": [
+    {
+      "x": 168,
+      "y": 469
+    },
+    {
+      "x": 174,
+      "y": 462
+    },
+    {
+      "x": 412,
+      "y": 462
+    },
+    {
+      "x": 432,
+      "y": 388
+    },
+    {
+      "x": 455,
+      "y": 388
+    },
+    {
+      "x": 437,
+      "y": 469
+    }
+  ],
+  "horizontalStretchSlice": [
+    480,
+    985
+  ],
+  "geometryPolicy": "Surface rects are extents. Safe rects exclude returns and steps. leftWallCorner is the rounded return at the deck. Step 1 and 2 bound the front risers from top to bottom. The intervening tread wraps around the right side. Tray bounds exclude the contact shadow."
+}

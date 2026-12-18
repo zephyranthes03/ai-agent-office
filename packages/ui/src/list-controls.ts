@@ -41,8 +41,9 @@ export function createListControls({ on, officeOnly, changed }: ListControlsDeps
       showTab(button.dataset["show"] as Tab);
       byId("session-list").scrollIntoView({ block: "nearest" });
     });
-  on(byId("search"), "input", (event) => {
-    query = (event.target as HTMLInputElement).value;
+  const search = byId<HTMLInputElement>("search");
+  on(search, "input", () => {
+    query = search.value;
     changed("list");
   });
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-tab]")) on(button, "click", () => showTab(button.dataset["tab"] as Tab, true));
@@ -69,6 +70,19 @@ export function createListControls({ on, officeOnly, changed }: ListControlsDeps
   return {
     /** What the list shows now. */
     choice: (): ListChoice => ({ tab, query, homeFilter, showInternal }),
+    clearQuery() {
+      query = "";
+      search.value = "";
+    },
     showTab,
+    openNeedsTab() {
+      query = search.value = "";
+      showTab("needs");
+      (byId("session-list").querySelector<HTMLElement>(".worker-row") ?? byId("tab-needs")).focus();
+    },
+    openHomeTab() {
+      showTab("home");
+      byId("tab-home").focus();
+    },
   };
 }

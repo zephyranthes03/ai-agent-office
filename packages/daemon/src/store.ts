@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Launcher, Lifecycle, Snapshot, State, Transition } from "@agent-office/core";
 import { projectOf } from "@agent-office/core";
+import { writeBriefs } from "./brief-store.ts";
+import type { ExplicitReport } from "./brief-store.ts";
 import { changesState, startsTurn } from "./history.ts";
 import type { HistoryRow } from "./history.ts";
-import { touchPrivate } from "./files.ts";
+import { databasePrivacyProblems, touchPrivate } from "./files.ts";
 
 const MIGRATIONS = join(import.meta.dirname, "..", "migrations");
 
@@ -21,6 +23,7 @@ export type PidConfidence = "exact" | "ancestor" | "unknown";
  * reported one and the confidence null.
  */
 export type SessionInfo = {
+  project?: string | null;
   cwd: string | null;
   reportedPid: number | null;
   pid: number | null;
@@ -83,6 +86,9 @@ export const NO_INFO = (firstSeenAt: string): SessionInfo => ({ cwd: null, repor
 export type StoredSession = { snapshot: Snapshot; info: SessionInfo };
 
 export type Commit = {
+  /** The last external brief clears in the same transaction as the release of its wait. */
+  clearBriefsFor?: string;
+  briefs?: ExplicitReport[];
   upserts: StoredSession[];
   transitions: Transition[];
   /** Sequence numbers reduced again: their earlier history rows are replaced. */
@@ -116,6 +122,8 @@ export class Store {
 
   /** Opens (and creates or upgrades) the database; throws StoreLockedError when another daemon holds it. */
   static open(file: string): Store {
+    const problems = databasePrivacyProblems(file);
+    if (problems.length > 0) throw new Error(problems.join("; "));
     touchPrivate(file);
     const db = new DatabaseSync(file);
     try {
@@ -182,11 +190,12 @@ export class Store {
   /** Active sessions and those ended since `endedSince`, for the reducer to continue from. */
   loadSessions(endedSince: string): StoredSession[] {
     const rows = this.db
-      .prepare("SELECT snapshot_json, cwd, reported_pid, pid, pid_confidence, pid_started_at, terminal_json, launcher, first_seen_at FROM sessions WHERE lifecycle = 'active' OR ended_at >= ?")
-      .all(endedSince) as { snapshot_json: string; cwd: string | null; reported_pid: number | null; pid: number | null; pid_confidence: PidConfidence | null; pid_started_at: string | null; terminal_json: string | null; launcher: Launcher | null; first_seen_at: string }[];
+      .prepare("SELECT snapshot_json, project, cwd, reported_pid, pid, pid_confidence, pid_started_at, terminal_json, launcher, first_seen_at FROM sessions WHERE lifecycle = 'active' OR ended_at >= ?")
+      .all(endedSince) as { snapshot_json: string; project: string | null; cwd: string | null; reported_pid: number | null; pid: number | null; pid_confidence: PidConfidence | null; pid_started_at: string | null; terminal_json: string | null; launcher: Launcher | null; first_seen_at: string }[];
     return rows.map((row) => ({
       snapshot: withDelegations(JSON.parse(row.snapshot_json) as Snapshot),
       info: {
+        ...(row.cwd === null && row.project ? { project: row.project } : {}),
         cwd: row.cwd,
         reportedPid: row.reported_pid,
         pid: row.pid,
@@ -245,10 +254,12 @@ export class Store {
       for (const seq of batch.replayed) forget.run(seq);
       for (const { snapshot: s, info } of batch.upserts) {
         const endedAt = s.lifecycle === "ended" ? s.last_signal_at : null;
-        upsert.run(s.session, s.agent, s.parent, info.cwd, projectOf(info.cwd), s.origin, s.state, s.waiting_on?.reason ?? null, s.waiting_on?.target ?? null, s.detail,
+        upsert.run(s.session, s.agent, s.parent, info.cwd, projectOf(info.cwd) ?? info.project ?? null, s.origin, s.state, s.waiting_on?.reason ?? null, s.waiting_on?.target ?? null, s.detail,
           s.result ? JSON.stringify(s.result) : null, s.lifecycle, s.state_since, s.last_signal_at, info.firstSeenAt, endedAt, info.pid, info.pidConfidence,
           info.reportedPid, info.pidStartedAt, info.terminal ? JSON.stringify(info.terminal) : null, info.launcher, JSON.stringify(s));
       }
+      if (batch.briefs?.length) writeBriefs(this.db, batch.briefs);
+      if (batch.clearBriefsFor !== undefined) this.db.prepare("DELETE FROM session_briefs WHERE session_id = ?").run(batch.clearBriefsFor);
       for (const t of batch.transitions) {
         history.run(t.seq, t.session, t.at, t.from?.state ?? null, t.to.state, t.to.lifecycle, t.rule, t.to.waiting_on?.reason ?? null, t.to.waiting_on?.target ?? null, t.to.detail);
       }
@@ -267,6 +278,7 @@ export class Store {
     this.transaction(() => {
       beforeDelete?.(history);
       this.db.prepare("DELETE FROM sessions WHERE lifecycle = 'ended' AND ended_at < ?").run(history);
+      this.db.exec("DELETE FROM session_briefs WHERE session_id NOT IN (SELECT session_id FROM sessions)");
       this.db.prepare("DELETE FROM state_changes WHERE at < ?").run(history);
       this.db.prepare("DELETE FROM ingest_log WHERE received_at < ?").run(day);
       this.db.prepare("DELETE FROM control_requests WHERE requested_at < ? AND status NOT IN ('requested', 'sent')").run(history);
@@ -312,12 +324,18 @@ export class Store {
 
   /** Whether a device with this id existed; its push subscription goes with it. */
   removeViewerDevice(id: string): boolean {
-    this.db.prepare("DELETE FROM push_subscriptions WHERE device_id = ?").run(id);
-    return this.db.prepare("DELETE FROM viewer_devices WHERE id = ?").run(id).changes > 0;
+    return this.transaction(() => {
+      this.db.prepare("DELETE FROM push_subscriptions WHERE device_id = ?").run(id);
+      return this.db.prepare("DELETE FROM viewer_devices WHERE id = ?").run(id).changes > 0;
+    });
   }
 
   pushSubscriptions(): PushSubscriptionRow[] {
-    return this.db.prepare("SELECT device_id, endpoint, p256dh, auth, created_at FROM push_subscriptions ORDER BY created_at, device_id").all() as PushSubscriptionRow[];
+    return this.db.prepare(`
+      SELECT p.device_id, p.endpoint, p.p256dh, p.auth, p.created_at
+      FROM push_subscriptions AS p INNER JOIN viewer_devices AS d ON d.id = p.device_id
+      ORDER BY p.created_at, p.device_id
+    `).all() as PushSubscriptionRow[];
   }
 
   /** A device's one subscription, replacing the one it had. */

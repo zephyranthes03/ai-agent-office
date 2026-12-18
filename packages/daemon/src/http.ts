@@ -35,7 +35,7 @@ export function decodeSegment(segment: string): { value: string } | { problem: "
   }
 }
 
-export function readBody(req: IncomingMessage): Promise<Body> {
+export function readBody(req: IncomingMessage, options: { allowEmpty?: boolean } = {}): Promise<Body> {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers["content-length"] ?? "0");
     if (declared > BODY_MAX) return resolve({ status: 413, code: "too_large" });
@@ -55,6 +55,7 @@ export function readBody(req: IncomingMessage): Promise<Body> {
     req.on("end", () => {
       if (done) return;
       done = true;
+      if (size === 0 && options.allowEmpty) return resolve({ value: {} });
       try {
         resolve({ value: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
       } catch (error) {

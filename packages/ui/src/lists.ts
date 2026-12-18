@@ -37,6 +37,15 @@ export function matches(view: SessionView, query: string): boolean {
   return [view.name, view.event.project ?? "", view.identity.code, agentLine(view), view.event.detail ?? "", view.event.waiting_on?.target ?? "", view.note?.description ?? ""].some((text) => text.toLowerCase().includes(needle));
 }
 
+/** Keep attention order, then add unread stacks once per session, including those already home. */
+export function vipQueue(office: Office, sharing: boolean): SessionView[] {
+  const queue = new Map(office.needsYou.map(view => [view.id, view]));
+  if (!sharing) for (const view of office.all) {
+    if (view.event.briefs?.length) queue.set(view.id, view);
+  }
+  return [...queue.values()];
+}
+
 export type ListChoice = { tab: Tab; query: string; homeFilter: HomeFilter; showInternal: boolean };
 
 /**
@@ -44,8 +53,8 @@ export type ListChoice = { tab: Tab; query: string; homeFilter: HomeFilter; show
  * right under the session it works for; the All tab puts the sessions the owner watches first (in
  * their usual order).
  */
-export function listed(office: Office, { tab, query, homeFilter, showInternal }: ListChoice, nowMs: number): SessionView[] {
-  const source = tab === "needs" ? office.needsYou : tab === "working" ? office.working : tab === "resting" ? office.resting : tab === "waiting" ? office.waiting : tab === "home" ? homeFiltered(office.home, homeFilter, nowMs) : allTab(office, showInternal);
+export function listed(office: Office, { tab, query, homeFilter, showInternal }: ListChoice, nowMs: number, sharing = false): SessionView[] {
+  const source = tab === "needs" ? vipQueue(office, sharing) : tab === "working" ? office.working : tab === "resting" ? office.resting : tab === "waiting" ? office.waiting : tab === "home" ? homeFiltered(office.home, homeFilter, nowMs) : allTab(office, showInternal);
   const found = source.filter((view) => matches(view, query));
   const ordered = tab === "needs" || tab === "home" ? found : withChildrenUnderParents(found);
   return tab === "all" ? [...ordered.filter((view) => view.watched), ...ordered.filter((view) => !view.watched)] : ordered;

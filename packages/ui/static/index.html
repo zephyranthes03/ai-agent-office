@@ -10,6 +10,7 @@
  <link rel="apple-touch-icon" href="icons/icon-180.png">
  <meta name="theme-color" content="#f3efe4">
  <link rel="stylesheet" href="style.css">
+ <link rel="stylesheet" href="panels.css">
  <script type="module" src="ui/src/main.js"></script>
 </head>
 <body>
@@ -29,7 +30,7 @@
    <button type="button" class="summary-item" id="summary-waiting" data-show="waiting"><i class="dot waiting" aria-hidden="true"></i><span data-i18n="waiting"></span><strong id="count-waiting">0</strong></button>
    <div class="summary-item"><i class="dot long" aria-hidden="true"></i><span data-i18n="long"></span><strong id="count-long">0</strong></div>
    <button type="button" class="summary-item summary-usage" id="summary-limits" hidden></button>
-   <button type="button" class="summary-item summary-usage" id="summary-cost" hidden></button>
+   <button type="button" class="summary-item summary-usage" id="summary-tokens" hidden></button>
    <button type="button" id="motion-toggle" class="quiet-button" aria-pressed="false"></button>
   </section>
   <section id="viewer-alerts" class="viewer-alerts" hidden>
@@ -50,7 +51,16 @@
   </section>
   <div class="workspace">
    <section class="office-panel" id="office-panel" aria-labelledby="office-label">
-    <div class="office-chrome"><div><span class="live-dot" aria-hidden="true"></span><span id="office-label" data-i18n="office"></span><span id="room-size-label"></span></div><span class="chrome-tools"><span class="interaction-hint" id="interaction-hint"></span><button type="button" id="scenery-toggle" class="quiet-button expand-button"></button><button type="button" id="waiting-toggle" class="quiet-button expand-button" aria-pressed="true"></button><button type="button" id="expand-office" class="quiet-button expand-button" aria-pressed="false"></button></span></div>
+    <div class="office-chrome">
+     <div><span class="live-dot" aria-hidden="true"></span><span id="office-label" data-i18n="office"></span><span id="room-size-label"></span></div>
+     <span class="chrome-tools">
+      <span class="interaction-hint" id="interaction-hint"></span>
+      <button type="button" id="waiting-toggle" class="quiet-button expand-button" aria-pressed="true"></button>
+      <button type="button" id="strip-toggle" class="quiet-button expand-button" data-i18n="stripToggle"></button>
+      <button type="button" id="lighting-toggle" class="quiet-button expand-button"></button>
+      <button type="button" id="expand-office" class="quiet-button expand-button" aria-pressed="false"></button>
+     </span>
+    </div>
     <div class="stage" id="stage">
      <canvas id="office" aria-hidden="true"></canvas>
      <div id="actor-targets" class="actor-targets" data-i18n-aria-label="colleagues"></div>
@@ -58,7 +68,13 @@
      <p id="art-note" class="art-note" role="status" hidden></p>
      <p id="launch-note" class="launch-note" role="alert" hidden><span data-i18n="launchNote"></span><span class="launch-refused" data-i18n="launchRefused"></span></p>
     </div>
-    <div class="room-footer"><span id="room-status"></span><div class="scene-legend"><span><i class="dot needs" aria-hidden="true"></i><span data-i18n="legendNeeds"></span></span><span><i class="dot long" aria-hidden="true"></i><span data-i18n="legendLong"></span></span><span><i class="dot unknown" aria-hidden="true"></i><span data-i18n="legendUnknown"></span></span></div></div>
+    <div class="room-footer"><span id="room-status"></span><div class="scene-legend">
+     <span><i class="dot needs" aria-hidden="true"></i><span data-i18n="legendNeeds"></span></span>
+     <span><i class="dot error" aria-hidden="true"></i><span data-i18n="legendError"></span></span>
+     <span><i class="dot unknown" aria-hidden="true"></i><span data-i18n="legendUnknown"></span></span>
+     <span><i class="dot long" aria-hidden="true"></i><span data-i18n="legendLong"></span></span>
+     <span><i class="dot done" aria-hidden="true"></i><span data-i18n="legendReady"></span></span>
+    </div></div>
    </section>
    <aside class="side-panel" data-i18n-aria-label="sessionList">
     <section id="list-panel" class="glance-panel">
@@ -97,8 +113,9 @@
      <label class="search"><span class="sr-only" data-i18n="search"></span><input id="search" type="search" data-i18n-placeholder="searchPlaceholder" autocomplete="off"></label>
      <details id="usage-status" class="usage-status" hidden>
       <summary id="usage-summary"></summary>
+      <p id="usage-empty" class="detail-note" hidden></p>
       <div id="usage-limits" class="usage-limits"></div>
-      <div class="usage-controls">
+      <div id="usage-controls" class="usage-controls">
        <div class="filter-group" role="group">
         <button type="button" data-usage-period="1" aria-pressed="false"></button>
         <button type="button" data-usage-period="7" aria-pressed="true"></button>
@@ -121,22 +138,28 @@
     </section>
     <section id="detail-panel" class="detail-panel" aria-labelledby="detail-title" hidden>
      <div class="detail-top"><span class="tiny-label" data-i18n="detail"></span><button type="button" id="close-detail" class="icon-button" data-i18n-aria-label="closeDetail">×</button></div>
-     <div id="detail-content"></div>
-     <div id="detail-actions" class="detail-actions">
-      <button type="button" id="open-session" class="open-button" data-i18n="openSession"></button>
-      <p id="open-result" class="open-result" role="status" hidden></p>
-      <div id="open-command" class="open-command" hidden><code id="open-command-text"></code><button type="button" id="copy-command" class="quiet-button" data-i18n="copy"></button></div>
-      <div id="continue-here" class="continue-here" hidden><p id="continue-text"></p><code id="continue-command"></code></div>
-      <div id="send-home" class="send-home" hidden><button type="button" id="dismiss-session" class="quiet-button" data-i18n="sendHome"></button><p id="send-home-note"></p></div>
-      <div id="process-controls" class="process-controls" hidden></div>
-      <form id="note-editor" class="note-editor" hidden>
-       <label><span data-i18n="nickname"></span><input id="note-nickname" maxlength="24" data-i18n-placeholder="nicknamePlaceholder" autocomplete="off"></label>
-       <label><span data-i18n="memo"></span><input id="note-description" maxlength="120" data-i18n-placeholder="memoPlaceholder" autocomplete="off"></label>
-       <label><span data-i18n="character"></span><select id="note-species"></select></label>
-       <label class="check"><input type="checkbox" id="note-watched"> <span data-i18n="watch"></span></label>
-       <label class="check"><input type="checkbox" id="note-alert"> <span data-i18n="alertOnRest"></span></label>
-       <div class="note-actions"><button type="submit" id="note-save" data-i18n="save"></button><span id="note-status" role="status"></span></div>
-      </form>
+     <div id="detail-content">
+      <section id="detail-briefs" hidden></section>
+      <div id="detail-actions" class="detail-actions">
+       <button type="button" id="open-session" class="open-button" data-i18n="openSession"></button>
+       <p id="open-result" class="open-result" role="status" hidden></p>
+       <div id="open-command" class="open-command" hidden><code id="open-command-text"></code><button type="button" id="copy-command" class="quiet-button" data-i18n="copy"></button></div>
+       <div id="continue-here" class="continue-here" hidden><p id="continue-text"></p><code id="continue-command"></code></div>
+       <div id="send-home" class="send-home" hidden><button type="button" id="dismiss-session" class="quiet-button" data-i18n="sendHome"></button><p id="send-home-note"></p></div>
+       <div id="process-controls" class="process-controls" hidden></div>
+      </div>
+      <details id="session-details" hidden>
+       <summary data-i18n="sessionDetails"></summary>
+       <div id="detail-facts"></div>
+       <form id="note-editor" class="note-editor" hidden>
+        <label><span data-i18n="nickname"></span><input id="note-nickname" maxlength="24" data-i18n-placeholder="nicknamePlaceholder" autocomplete="off"></label>
+        <label><span data-i18n="memo"></span><input id="note-description" maxlength="120" data-i18n-placeholder="memoPlaceholder" autocomplete="off"></label>
+        <label><span data-i18n="character"></span><select id="note-species"></select></label>
+        <label class="check"><input type="checkbox" id="note-watched"> <span data-i18n="watch"></span></label>
+        <label class="check"><input type="checkbox" id="note-alert"> <span data-i18n="alertOnRest"></span></label>
+        <div class="note-actions"><button type="submit" id="note-save" data-i18n="save"></button><span id="note-status" role="status"></span></div>
+       </form>
+      </details>
      </div>
     </section>
    </aside>
@@ -144,6 +167,19 @@
   </div>
   <footer><p data-i18n="footer"></p></footer>
  </main>
+ <section id="desk-strip" class="desk-strip" hidden data-i18n-aria-label="stripLabel">
+  <canvas id="strip-canvas" class="strip-canvas" aria-hidden="true"></canvas>
+  <div id="strip-targets" class="strip-targets"></div>
+  <span id="strip-quiet" class="strip-quiet" data-i18n="stripQuiet" hidden></span>
+  <div id="strip-tooltip" class="strip-tooltip" role="status" hidden></div>
+  <div class="strip-rail">
+   <button type="button" id="strip-needs" class="strip-needs"></button>
+   <button type="button" id="strip-lighting" class="strip-icon-button"></button>
+   <button type="button" id="strip-expand" class="strip-icon-button" data-i18n-aria-label="stripExpand" data-i18n-title="stripExpand">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 3h6v6m0-6-6 6M9 17H3v-6m0 6 6-6"/></svg>
+   </button>
+  </div>
+ </section>
  <div id="sheet-backdrop" class="sheet-backdrop" hidden></div>
  <dialog id="settings-dialog" class="record-dialog settings-dialog" aria-labelledby="settings-title" aria-describedby="settings-lead">
   <form id="settings-form" class="settings-form" novalidate>
@@ -165,6 +201,16 @@
       <option value="en" id="setting-language-en" lang="en"></option>
      </select>
      <p id="setting-language-help" class="setting-help" data-i18n="settingsLanguageHelp"></p>
+    </div>
+    <div class="setting-row">
+     <label for="setting-lighting" data-i18n="settingsLighting"></label>
+     <select id="setting-lighting" aria-describedby="setting-lighting-help">
+      <option value="day" data-i18n="settingsLightingDay"></option>
+      <option value="sunset" data-i18n="settingsLightingSunset"></option>
+      <option value="night" data-i18n="settingsLightingNight"></option>
+      <option value="auto" data-i18n="settingsLightingAuto"></option>
+     </select>
+     <p id="setting-lighting-help" class="setting-help" data-i18n="settingsLightingHelp"></p>
     </div>
     <div class="setting-row">
      <label for="setting-cast" data-i18n="settingsCast"></label>
@@ -206,6 +252,11 @@
      <input type="checkbox" id="setting-ready" role="switch" aria-describedby="setting-ready-help">
      <p id="setting-ready-help" class="setting-help" data-i18n="settingsReadyHelp"></p>
     </div>
+    <div class="setting-row setting-toggle">
+     <label for="setting-briefs" data-i18n="settingsBriefs"></label>
+     <input type="checkbox" id="setting-briefs" role="switch" aria-describedby="setting-briefs-help">
+     <p id="setting-briefs-help" class="setting-help" data-i18n="settingsBriefsHelp"></p>
+    </div>
    </fieldset>
    <fieldset class="settings-section">
     <legend data-i18n="settingsOffice"></legend>
@@ -219,6 +270,11 @@
      <span class="setting-amount"><input type="number" id="setting-away" min="0" max="1440" step="1" inputmode="numeric" aria-describedby="setting-away-unit setting-away-help"><span id="setting-away-unit" data-i18n="settingsMinutes"></span></span>
      <p id="setting-away-help" class="setting-help" data-i18n="settingsAwayHelp"></p>
     </div>
+   </fieldset>
+   <fieldset class="settings-section" id="settings-connectors" hidden>
+    <legend data-i18n="settingsConnectors"></legend>
+    <div id="settings-connectors-list"></div>
+    <p id="settings-connectors-status" class="settings-status" role="status" aria-live="polite"></p>
    </fieldset>
    <div class="settings-actions">
     <p id="settings-status" class="settings-status" role="status" aria-live="polite" data-state="idle"></p>

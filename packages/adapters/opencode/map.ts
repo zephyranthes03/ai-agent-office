@@ -10,6 +10,9 @@ const COMMON: Record<string, string> = {
   "session.execution.started": "UserPromptSubmit",
   "session.tool.input.started": "PreToolUse",
   "session.tool.success": "PostToolUse",
+  PreToolUse: "PreToolUse",
+  PostToolUse: "PostToolUse",
+  PostToolUseFailure: "PostToolUseFailure",
   "permission.asked": "PermissionRequest",
   "session.execution.succeeded": "Stop",
 };

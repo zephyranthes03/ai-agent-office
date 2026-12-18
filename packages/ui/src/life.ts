@@ -1,5 +1,5 @@
 // What a colleague does between moments that matter (from the art run's flow-life-v3): every
-// session has its own plan of resting, strolling, looking out of the window and chatting, chosen by
+// session has its own plan of resting, strolling and chatting, chosen by
 // its state and how long it has been in it. Presentation only: states keep their meaning (a waiting
 // colleague keeps asking for help while it strolls), and nothing here judges a session. There is no
 // cap on how many walk at once. The time before a waiting or resting colleague starts moving is the
@@ -9,18 +9,16 @@ import type { State } from "@agent-office/core";
 import { seedUnit } from "./seed.ts";
 
 export const DEFAULT_WANDER_AFTER_S = 300;
+export const SHORT_REST_MS = 180_000;
 
 export type Mode = "work" | "user-wait" | "dependency-wait" | "rest" | "hold" | "unknown" | "departed";
 export type Activity = { mode: Mode; canMove: boolean; needsHelp: boolean };
-export type ActivityKind = "rest" | "chat" | "wander" | "window";
+export type ActivityKind = "rest" | "chat" | "wander";
 
 const validTime = (value: number) => Number.isFinite(value) && value >= 0;
 
-/**
- * `atDesk`: a resting colleague left at a desk because the rest seats are full gets up at once, so
- * that only working colleagues sit at desks.
- */
-export function activityFor({ state, lifecycle = "active", elapsed = 0, wanderAfterS = DEFAULT_WANDER_AFTER_S, atDesk = false }: { state: State; lifecycle?: "active" | "ended"; elapsed?: number; wanderAfterS?: number; atDesk?: boolean }): Activity {
+/** A desk is a valid fallback when the team's armchair is occupied. */
+export function activityFor({ state, lifecycle = "active", elapsed = 0, wanderAfterS = DEFAULT_WANDER_AFTER_S }: { state: State; lifecycle?: "active" | "ended"; elapsed?: number; wanderAfterS?: number }): Activity {
   if (!validTime(elapsed)) throw new RangeError("elapsed must be finite and >= 0");
   if (lifecycle === "ended") return { mode: "departed", canMove: false, needsHelp: false };
   const long = elapsed >= wanderAfterS;
@@ -38,25 +36,25 @@ export function activityFor({ state, lifecycle = "active", elapsed = 0, wanderAf
     case "done":
     case "cancelled":
     case "paused":
-      return { mode: "rest", canMove: long || atDesk, needsHelp: false };
+      return { mode: "rest", canMove: long, needsHelp: false };
     case "error":
-      return { mode: "hold", canMove: false, needsHelp: true };
+      return { mode: "hold", canMove: false, needsHelp: false };
     case "unknown":
       return { mode: "unknown", canMove: false, needsHelp: false };
   }
 }
 
-const RESTING: readonly ActivityKind[] = ["wander", "rest", "chat", "window"];
+const RESTING: readonly ActivityKind[] = ["wander", "rest", "chat"];
 const AGENDAS: Partial<Record<State, readonly ActivityKind[]>> = {
   idle: RESTING,
   done: RESTING,
   cancelled: RESTING,
   paused: RESTING,
-  waiting_user: ["wander", "window", "rest", "chat"],
+  waiting_user: ["wander", "chat", "rest"],
 };
 
 /** `elapsed`: seconds in this state when the caller knows it (the daemon's `since`); else counted here from first sight. */
-export type LifeActor = { id: string; state: State; lifecycle?: "active" | "ended"; elapsed?: number; atDesk?: boolean };
+export type LifeActor = { id: string; state: State; lifecycle?: "active" | "ended"; elapsed?: number };
 export type Assignment = { kind: ActivityKind; visit: number };
 export type LifeUpdate = {
   /** Motion time; stops while motion is paused. */
@@ -108,13 +106,13 @@ export function createActivityDirector() {
         if (!(record.resting && resting)) {
           release(actor.id);
           record.eligible = false;
-        }
+          record.elapsed = 0;
+        } else record.elapsed += elapsedDt;
         record.stateKey = stateKey;
         record.resting = resting;
-        record.elapsed = 0;
       } else record.elapsed += elapsedDt;
       if (actor.elapsed !== undefined && validTime(actor.elapsed)) record.elapsed = actor.elapsed;
-      const activity = { ...activityFor({ state: actor.state, lifecycle: actor.lifecycle ?? "active", elapsed: record.elapsed, wanderAfterS, atDesk: actor.atDesk ?? false }), elapsed: record.elapsed };
+      const activity = { ...activityFor({ state: actor.state, lifecycle: actor.lifecycle ?? "active", elapsed: record.elapsed, wanderAfterS }), elapsed: record.elapsed };
       byId.set(actor.id, activity);
       if (!activity.canMove) release(actor.id);
       if (activity.canMove && !record.eligible) record.availableAt = motionAge + 0.3 + seedUnit(actor.id, "start") * 2;

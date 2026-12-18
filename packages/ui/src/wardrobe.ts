@@ -17,7 +17,7 @@ export const WARDROBE: Readonly<Record<string, { outfit: string; panel: string }
   rabbit: { outfit: "flower-embroidered cardigan", panel: "#cf9da6" },
   fox: { outfit: "herringbone vest", panel: "#bc8c65" },
   panda: { outfit: "cable-knit cardigan", panel: "#d5c5a6" },
-  hedgehog: { outfit: "check pocket vest", panel: "#c8a477" },
+  hedgehog: { outfit: "leaf embroidered jacket", panel: "#e3b779" },
 });
 
 const tint = (a: Rgb, b: Rgb, t: number) => `rgb(${a.map((v, i) => Math.round(v * (1 - t) + b[i]! * t)).join(" ")})`;
@@ -303,10 +303,7 @@ export function drawGarmentDetails(ctx: Ctx, { species, key, bounds, primary }: 
     pocket(ctx, front ? 76 : 27, 74, front ? 21 : 27, 15, c);
     line(ctx, [[2, 87], [35, 94], [66, 94], [99, 85]], c.thread, 1.1, 0.65, [1.5, 1.7]);
   } else if (species === "hedgehog") {
-    check(ctx, c);
-    pocket(ctx, front ? 25 : 44, 72, front ? 24 : 27, 19, c, true);
-    leaf(ctx, front ? 73 : 50, 28, 0.72, c.thread);
-    line(ctx, front ? [[34, 10], [52, 33], [68, 10]] : [[40, 5], [71, 31], [96, 11]], c.thread, 1, 0.62, [1.5, 1.5]);
+    leaf(ctx, front ? 71 : 38, 53, 1.25, c.thread);
   }
   ctx.restore();
 }

@@ -3,7 +3,7 @@
 // API and the stream; the token a screen sends to name the process it saw; and the few file checks a
 // request needs (a folder to open a window in, whether Claude Code keeps a session's transcript).
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { descriptors, serviceDescriptors } from "@agent-office/adapters";
 import type { ServiceFormat } from "./service-status.ts";
@@ -85,12 +85,16 @@ export function claudeTranscriptExists(claudeHome: string, session: string): boo
   const projects = join(claudeHome, "projects");
   let folders: string[];
   try {
+    if (!lstatSync(projects, { throwIfNoEntry: false })?.isDirectory()) return false;
     folders = readdirSync(projects).slice(0, 4096);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
   }
-  return folders.some((folder) => existsSync(join(projects, folder, `${session}.jsonl`)));
+  return folders.some((folder) => {
+    const dir = join(projects, folder);
+    return lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() && lstatSync(join(dir, `${session}.jsonl`), { throwIfNoEntry: false })?.isFile();
+  });
 }
 
 export function view(row: ControlRequestRow): ControlView {

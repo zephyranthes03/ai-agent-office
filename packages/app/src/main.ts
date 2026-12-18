@@ -12,7 +12,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, Menu, nativeImage, Notification as Toast, session, shell, Tray, utilityProcess } from "electron";
+import { app, BrowserWindow, dialog, Menu, nativeImage, Notification as Toast, screen, session, shell, Tray, utilityProcess } from "electron";
 import type { MenuItemConstructorOptions, UtilityProcess } from "electron";
 import { requestLaunchCode } from "@agent-office/cli/launch";
 import { findDaemon, officeHome } from "@agent-office/cli/transport";
@@ -51,6 +51,8 @@ let windowFor: string | null = null;
 /** The main process's own UI token and the daemon start it belongs to; reused across reconnects, since the daemon keeps only 16. */
 let streamToken: { started: string; token: string } | null = null;
 let window: BrowserWindow | null = null;
+let windowMode: "full" | "strip" = "full";
+let savedBounds: Electron.Rectangle | null = null;
 let tray: Tray | null = null;
 let needsYou = 0;
 /** Notifications are off until this time (Infinity: until turned on again); in memory only. */
@@ -118,6 +120,38 @@ async function startedAt(port: number): Promise<string> {
 
 const sameOrigin = (url: string) => origin !== null && URL.canParse(url) && new URL(url).origin === origin;
 
+/** Tray and notification actions send a fragment. A page action already sent it. */
+function setWindowMode(mode: "full" | "strip", fragment?: string | null, navigate = true): void {
+  const win = window;
+  if (!win) return;
+  if (mode !== windowMode) {
+    if (mode === "strip" && !win.isMinimized()) savedBounds = win.getBounds();
+    const area = screen.getDisplayMatching(savedBounds ?? win.getBounds()).workArea;
+    if (mode === "strip") {
+      win.setMinimumSize(360, 120);
+      win.setResizable(false);
+      win.setAlwaysOnTop(true, "floating");
+      win.setBounds({ x: area.x + area.width - 420 - 16, y: area.y + area.height - 136 - 16, width: 420, height: 136 });
+    } else {
+      win.setAlwaysOnTop(false);
+      win.setResizable(true);
+      win.setMinimumSize(360, 480);
+      // The display may have changed while the strip was floating.
+      const width = Math.min(area.width, savedBounds?.width ?? 1320);
+      const height = Math.min(area.height, savedBounds?.height ?? 880);
+      const position = (start: number, room: number, saved?: number) =>
+        Math.max(start, Math.min(start + room, saved ?? start + Math.round(room / 2)));
+      win.setBounds({ width, height, x: position(area.x, area.width - width, savedBounds?.x), y: position(area.y, area.height - height, savedBounds?.y) });
+    }
+    windowMode = mode;
+    refreshTray();
+  }
+  if (navigate && origin !== null) {
+    const suffix = mode === "full" && fragment ? `&${fragment}` : "";
+    void win.loadURL(`${origin}/#mode=${mode}${suffix}`);
+  }
+}
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1320,
@@ -138,9 +172,12 @@ function createWindow(): BrowserWindow {
     if (!sameOrigin(url)) event.preventDefault();
   });
   contents.on("will-attach-webview", (event) => event.preventDefault());
-  // The page's "open the notification settings" (shown only while the system refuses notifications) sets this fragment.
-  contents.on("did-navigate-in-page", (_event, url) => {
-    if (sameOrigin(url) && new URL(url).hash === "#notification-settings") void openNotificationSettings();
+  contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+    if (!isMainFrame || !sameOrigin(url)) return;
+    const hash = new URL(url).hash;
+    if (hash === "#notification-settings") void openNotificationSettings();
+    const mode = new URLSearchParams(hash.slice(1)).get("mode");
+    if ((mode === "strip" || mode === "full") && mode !== windowMode) setWindowMode(mode, null, false);
   });
   win.once("ready-to-show", () => win.show());
   // Closing the window keeps the app in the tray; "Quit" in the tray menu quits.
@@ -157,6 +194,8 @@ async function loadOffice(port: number, started: string): Promise<void> {
   const { code } = await launchCode();
   origin = `http://127.0.0.1:${port}`;
   window ??= createWindow();
+  // A new document starts in the studio. Keep the one-time launch fragment intact.
+  if (windowMode === "strip") setWindowMode("full", null, false);
   await window.loadURL(`${origin}/#launch=${code}`);
   if (blocked !== null) tellPageBlocked();
   windowFor = started;
@@ -165,7 +204,12 @@ async function loadOffice(port: number, started: string): Promise<void> {
 /** Brings the window forward; `fragment` (`session=<id>`, `tab=needs`) is handed to the page without a reload. */
 function reveal(fragment: string | null): void {
   if (window === null || origin === null) return;
-  if (fragment !== null) void window.loadURL(`${origin}/#${fragment}`);
+  if (windowMode === "strip") setWindowMode("full", fragment);
+  else if (fragment !== null) void window.loadURL(`${origin}/#${fragment}`);
+  focusWindow(window);
+}
+
+function focusWindow(window: BrowserWindow): void {
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
@@ -183,13 +227,18 @@ async function openFromNotification(n: Notification): Promise<void> {
   try {
     const reply = await fetch(`${origin}/v1/sessions/${encodeURIComponent(n.session)}/open`, { method: "POST", headers: { authorization: `Bearer ${streamToken.token}` }, signal: stopping.signal });
     if (reply.status === 200) result = (await reply.json()) as typeof result;
-    else console.warn(`agent-office: open session HTTP ${reply.status}`);
+    else {
+      result.reason = `http_${reply.status}`;
+      console.warn(`agent-office: open session HTTP ${reply.status}`);
+    }
   } catch (error) {
+    result.reason = "unreachable";
     console.warn("agent-office: open session failed", error);
   }
   const fragment = `${fragmentFor(n)}&opened=${result.means ?? "none"}${result.reason === null ? "" : `&reason=${result.reason}`}`;
   if (result.means === null) return reveal(fragment);
-  if (window !== null) void window.loadURL(`${origin}/#${fragment}`);
+  if (windowMode === "strip") setWindowMode("full", fragment);
+  else if (window !== null) void window.loadURL(`${origin}/#${fragment}`);
 }
 
 const muted = () => mutedUntil !== null && Date.now() < mutedUntil;
@@ -259,6 +308,12 @@ function refreshTray(): void {
   const items: MenuItemConstructorOptions[] = [
     { label: words.open, click: () => reveal(null) },
     { label: words.showNeedsYou(needsYou), click: () => reveal("tab=needs") },
+    { type: "checkbox", label: words.strip, checked: windowMode === "strip", enabled: window !== null, click: () => {
+      if (!window) return;
+      if (window.isMinimized()) window.restore();
+      setWindowMode(windowMode === "strip" ? "full" : "strip");
+      focusWindow(window);
+    } },
     { type: "separator" },
     ...(muted()
       ? [{ label: until === null ? words.unmute : words.unmuteUntil(until), click: () => mute(null) }]

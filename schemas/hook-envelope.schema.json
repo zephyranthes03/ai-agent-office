@@ -180,6 +180,7 @@
             "string",
             "null"
           ],
+          "description": "For an MCP call named mcp__<server>__<tool>, channel activity uses only the normalized server slug. No additional hook field is needed.",
           "maxLength": 128
         },
         "tool_use_id": {
@@ -229,7 +230,7 @@
             "object",
             "null"
           ],
-          "description": "Only for a PreToolUse of a tool the agent's descriptor classes as `delegation` (it hands work to another session): the tool input's `target` and `initiation` enums; nothing else of the input, never the prompt.",
+          "description": "Only on PreToolUse for a delegation tool. The hook emits only 'cloud' or null for target and 'user_asked', 'own_initiative' or null for initiation. Consumers ignore unknown v1 values. No other input or prompt is included.",
           "properties": {
             "target": {
               "type": [

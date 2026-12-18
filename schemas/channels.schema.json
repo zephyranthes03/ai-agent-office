@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-office:schema:channels:1",
+  "title": "Channel status snapshot",
+  "description": "The complete GET /v1/channels response and data of each channels stream event. Names reflect the current screen sharing and viewer detail settings.",
+  "type": "object",
+  "required": ["mcp_servers", "connectors"],
+  "properties": {
+    "mcp_servers": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "required": ["server", "agents", "active_sessions", "last_seen_at", "last_failed_at", "failure_count"],
+        "properties": {
+          "server": {
+            "type": "string",
+            "pattern": "^(?!.*(?:\\.\\.|__))[a-z0-9][a-z0-9._-]{0,63}$",
+            "description": "Normalized server slug from hook metadata or a numbered alias such as mcp-1."
+          },
+          "agents": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/agent" } },
+          "active_sessions": { "type": "integer", "minimum": 0, "description": "Distinct active sessions with at least one open call on this server." },
+          "last_seen_at": { "type": "string", "format": "date-time" },
+          "last_failed_at": { "$ref": "#/$defs/optionalTime" },
+          "last_succeeded_at": { "$ref": "#/$defs/optionalTime" },
+          "failure_count": { "type": "integer", "minimum": 0, "description": "Failures observed while this row has been in memory, including resolved failures." }
+        }
+      }
+    },
+    "connectors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "agent", "created_at", "last_seen_at"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-f0-9]{24}$" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "agent": { "$ref": "#/$defs/agent" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "last_seen_at": { "$ref": "#/$defs/optionalTime" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "agent": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "optionalTime": { "type": ["string", "null"], "format": "date-time" }
+  }
+}

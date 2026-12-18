@@ -1,29 +1,63 @@
 // `install-hooks` for an agent that loads plugin files from a folder: one file of ours is placed
-// there, after showing it, and no settings file is touched. Only a file that carries our marker is
-// ever replaced or removed.
-import { lstatSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+// there, after showing it, and no settings file is touched. Replacement and removal require
+// both our marker and a matching checksum, including on the second check after confirmation.
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import type { BigIntStats } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { composeReporter, isOurReporter, REPORTER_FILE } from "@agent-office/adapters";
 import type { ReporterInstaller } from "@agent-office/adapters";
 import { pathsFor, writeAtomic } from "@agent-office/daemon";
-import { planLauncher, writeLauncher } from "./install-launcher.ts";
+import { installReadProblem, planLauncher, writeLauncher } from "./install-launcher.ts";
 import type { InstallContext } from "./install-launcher.ts";
+import { readPrivateOrRegularText, sameFile } from "./transport.ts";
 
 const ADAPTERS = join(import.meta.dirname, "..", "..", "adapters");
 
 type Request = { action: "install" | "uninstall"; agent: string; dryRun: boolean; yes: boolean };
-type Found = { path: string; text: string | null } | { problem: string; absent?: true };
+type Reporter = {
+  path: string;
+  target: string;
+  config: BigIntStats;
+  folder: BigIntStats | undefined;
+  file: BigIntStats | undefined;
+  text: string | null;
+};
+type Found = Reporter | { problem: string; absent?: true };
 
 /** Where the reporter goes and what is there now; `absent` means the agent is not set up on this machine. */
-function findReporter(installer: ReporterInstaller, ctx: Pick<InstallContext, "env" | "userHome">): Found {
-  const dir = installer.configDir(ctx.env, ctx.userHome);
-  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return { problem: `${dir} is not a folder; is ${installer.agent} installed?`, absent: true };
+function findReporter(installer: ReporterInstaller, ctx: Pick<InstallContext, "env" | "userHome">, before?: Reporter): Found {
+  const dir = resolve(installer.configDir(ctx.env, ctx.userHome));
   const path = join(dir, installer.folder, REPORTER_FILE);
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat === undefined) return { path, text: null };
-  if (!stat.isFile()) return { problem: `${path} is not a plain file; nothing was changed` };
-  const text = readFileSync(path, "utf8");
-  return isOurReporter(text) ? { path, text } : { problem: `${path} exists and was not written by agent-office; nothing was changed` };
+  const changed = { problem: `${path} changed while checking it` };
+  try {
+    const config = lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+    if (!config) return { problem: `${dir} is not a folder; is ${installer.agent} installed?`, absent: true };
+    if (!config.isDirectory()) return { problem: `${dir} is not a plain folder; nothing was changed` };
+    const parent = realpathSync(dir);
+    const plugins = join(parent, installer.folder);
+    const target = join(plugins, REPORTER_FILE);
+    if (!sameFile(config, lstatSync(parent, { bigint: true }))) return changed;
+    if (before && (before.path !== path || before.target !== target || !sameFile(before.config, config))) return changed;
+
+    // No links below the resolved config folder. Refuse a replacement before reading its contents.
+    const folder = lstatSync(plugins, { bigint: true, throwIfNoEntry: false });
+    if (before && !sameFile(before.folder, folder)) return changed;
+    if (folder && (!folder.isDirectory() || realpathSync(plugins) !== plugins)) return { problem: `${plugins} is not a plain folder; nothing was changed` };
+    const file = folder && lstatSync(target, { bigint: true, throwIfNoEntry: false });
+    if (before && !sameFile(before.file, file)) return changed;
+    const snapshot = { path, target, config, folder, file };
+    if (!file) return { ...snapshot, text: null };
+    if (!file.isFile() || realpathSync(target) !== target) return { problem: `${path} is not a plain file; nothing was changed` };
+    const text = readPrivateOrRegularText(target, { expected: file });
+    if (typeof text !== "string") {
+      if (text.problem === "EILSEQ") return { problem: `${path} is not valid UTF-8; nothing was changed` };
+      return { problem: `could not read ${path} (${text.problem}); nothing was changed` };
+    }
+    if (isOurReporter(text)) return { ...snapshot, text };
+    return { problem: `${path} was not written by agent-office or has a missing or mismatched checksum (legacy or edited file). Review and move it aside manually before reinstalling. Nothing was changed.` };
+  } catch (error) {
+    return installReadProblem(error, path);
+  }
 }
 
 /** Whether our file is in place, in the terms `doctor` reports for hook settings. */
@@ -78,19 +112,30 @@ export async function runReporterInstall(request: Request, installer: ReporterIn
   }
 
   try {
-    // Nothing is written when the file changed while the question was open.
-    const now = findReporter(installer, ctx);
-    if ("problem" in now || now.text !== found.text) return refuse(`${found.path} changed while waiting for confirmation; run again to see the new changes`);
+    const changed = `${found.path} changed while waiting for confirmation; run again to see the new changes`;
+    const unchanged = (before: Reporter) => {
+      const now = findReporter(installer, ctx, before);
+      return !("problem" in now) && now.text === before.text;
+    };
+    if (!unchanged(found)) return refuse(changed);
     if (wanted === null) {
-      rmSync(found.path);
+      rmSync(found.target);
       ctx.out(`Removed ${found.path}.\n`);
       return 0;
     }
     const launcherProblem = writeLauncher(plan, ctx);
     if (launcherProblem !== null) return refuse(launcherProblem);
     if (wanted !== found.text) {
-      mkdirSync(dirname(found.path), { recursive: true });
-      writeAtomic(found.path, wanted, 0o600);
+      let before = found;
+      if (!found.folder) {
+        // Only we may turn an absent folder into a present one. Never adopt a racing mkdir.
+        if (!unchanged(found)) return refuse(changed);
+        const plugins = dirname(found.target);
+        mkdirSync(plugins, { mode: 0o700 });
+        before = { ...found, folder: lstatSync(plugins, { bigint: true }) };
+      }
+      if (!unchanged(before)) return refuse(changed);
+      writeAtomic(found.target, wanted, 0o600);
     }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

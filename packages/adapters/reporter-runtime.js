@@ -3,11 +3,14 @@
 // allowlist, the daemon's proof, the spool). A failure is noted by code, once, and never reaches
 // the agent; with the office gone there is nothing to run and nothing else happens.
 import { spawn } from "node:child_process";
-import { appendFile } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const LAUNCHER = "__AGENT_OFFICE_LAUNCHER__";
-const LOG = join(dirname(dirname(LAUNCHER)), "logs", "hook.log");
+const HOME = dirname(dirname(LAUNCHER));
+const LOGS = join(HOME, "logs");
+const LOG = join(LOGS, "hook.log");
+const APPEND = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 /** Past the hook's own 2 s limit: only a hook that hung gets here. */
 const HOOK_LIMIT_MS = 4000;
 const SEEN_MAX = 4096;
@@ -22,8 +25,28 @@ export function createReporter(agent, envKeys) {
   const note = (code) => {
     if (shared.noted.has(code)) return;
     shared.noted.add(code);
-    // The log folder goes with the office; there is nowhere further to report that.
-    appendFile(LOG, `${new Date().toISOString()} ${code}\n`, { mode: 0o600 }, () => undefined);
+    try {
+      // The installer owns both directories. Do not recreate them after removal.
+      const uid = process.getuid?.();
+      const isPrivate = (stat) => uid === undefined || (stat.uid === uid && (stat.mode & 0o077) === 0);
+      for (const dir of [HOME, LOGS]) {
+        const stat = lstatSync(dir);
+        if (!stat.isDirectory() || !isPrivate(stat)) return;
+      }
+      const entry = lstatSync(LOG, { throwIfNoEntry: false });
+      if (entry && (!entry.isFile() || !isPrivate(entry))) return;
+      const fd = openSync(LOG, APPEND, 0o600);
+      try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile() || !isPrivate(stat)) return;
+        writeSync(fd, `${new Date().toISOString()} ${code}\n`);
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      // A diagnostic failure must never reach the host agent.
+      return;
+    }
   };
 
   const deliver = (stdin) =>

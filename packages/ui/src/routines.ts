@@ -1,6 +1,6 @@
 // Small upper-body routines once a colleague has arrived (the art run's flow-life-v5 routines.mjs):
-// typing, reading or a note at the desk; a newspaper, tea or a stretch at rest; looking out of the
-// window; talking with a partner; a sip of tea on a stroll. A colleague in a long turn (the daemon's
+// typing, reading or a note at the desk; a newspaper, tea or a stretch at rest; inspecting a
+// board; talking with a partner; a sip of tea on a stroll. A colleague in a long turn (the daemon's
 // `long` list) works on tiredly: heavy typing, then a moment with its face on a paw or loosening its
 // wrists and neck, then typing again. A stop on a stroll may end with the species' own stretch or habit.
 // Presentation only: the scene owns arrival, state, partners and who holds a prop. Moods are cosmetic,
@@ -9,16 +9,17 @@ import { seedUnit } from "./seed.ts";
 import type { Pose } from "./motion.ts";
 import type { Species } from "./model.ts";
 
-export type RoutineContext = "work" | "work-tired" | "rest" | "window" | "chat" | "stroll-stop";
-export type HandMode = "keyboard" | "keyboard-rest" | "chin" | "note" | "stretch" | "paper" | "cup" | "lap" | "yawn" | "gesture" | "wave" | "sill" | "prop" | "loosen" | "habit";
+export type RoutineContext = "work" | "work-tired" | "rest" | "board" | "armchair" | "pantry" | "snack" | "handoff-give" | "handoff-take" | "tidy" | "departure" | "error" | "chat" | "stroll-stop";
+export type HandMode = "keyboard" | "keyboard-rest" | "chin" | "note" | "stretch" | "paper" | "cup" | "lap" | "yawn" | "gesture" | "wave" | "carry" | "prop" | "loosen" | "habit";
 export type PropKind = "notepad" | "newspaper" | "cup";
 type Routine = {
   context: RoutineContext;
   label: string;
   mood: string;
+  studio?: boolean;
   seconds: readonly [number, number];
   handMode: HandMode;
-  gaze: "screen" | "paper" | "window" | "peer" | "up" | "forward";
+  gaze: "screen" | "paper" | "peer" | "up" | "forward";
   preparation: number;
   recovery: number;
   prop: PropKind | null;
@@ -40,6 +41,11 @@ const pulse = (value: number, start: number, end: number) => {
 const define = (context: RoutineContext, label: string, mood: string, seconds: readonly [number, number], handMode: HandMode, gaze: Routine["gaze"], extra: Partial<Routine> = {}): Routine =>
   Object.freeze({ context, label, mood, seconds, handMode, gaze, preparation: 0.18, recovery: 0.2, prop: null, bothHands: false, requiresCup: false, needsFreeCupHand: false, ...extra });
 
+const studio = (context: RoutineContext, label: string, mood: string, duration: number, handMode: HandMode, gaze: Routine["gaze"], extra?: Partial<Routine>) =>
+  define(context, label, mood, [duration, duration], handMode, gaze, { ...extra, studio: true });
+
+export const HANDOFF_S = 4.8;
+
 export const ROUTINES = Object.freeze({
   "work-type": define("work", "typing on the keyboard", "focused", [8, 12], "keyboard", "screen", { bothHands: true }),
   "work-read": define("work", "reading the screen calmly", "focused", [6, 10], "keyboard-rest", "screen"),
@@ -52,8 +58,15 @@ export const ROUTINES = Object.freeze({
   "rest-yawn": define("rest", "covering a short yawn", "sleepy", [8, 11], "yawn", "forward", { preparation: 0.25, recovery: 0.27, needsFreeCupHand: true }),
   "rest-content": define("rest", "resting with a contented nod", "content", [8, 12], "lap", "forward"),
   "rest-stretch": define("rest", "stretching leisurely", "reset", [8, 11], "stretch", "up", { bothHands: true, preparation: 0.27, recovery: 0.29 }),
-  "window-gaze": define("window", "gazing far out of the window", "calm", [10, 15], "sill", "window"),
-  "window-cloud": define("window", "slowly following the view outside", "curious", [9, 14], "sill", "window"),
+  "board-inspect": studio("board", "inspecting the board", "curious", 5.6, "chin", "up"),
+  "rest-short-armchair": studio("armchair", "sipping tea in the armchair", "comfortable", 7.6, "cup", "forward"),
+  "pantry-brew": studio("pantry", "brewing a cup", "focused", 6.4, "cup", "forward"),
+  "rest-snack": studio("snack", "having a pastry and tea", "content", 10, "cup", "forward"),
+  "handoff-give": studio("handoff-give", "offering an envelope", "attentive", HANDOFF_S, "prop", "peer"),
+  "handoff-take": studio("handoff-take", "receiving an envelope", "attentive", HANDOFF_S, "prop", "peer"),
+  "tidy-walk-carry": studio("tidy", "carrying a desk tool", "focused", 4.5, "carry", "forward", { bothHands: true }),
+  "depart-satchel": studio("departure", "walking home with a satchel", "calm", 3.8, "carry", "forward"),
+  "wait-error-puzzled": studio("error", "checking an error", "puzzled", 5.4, "chin", "forward"),
   "chat-talk": define("chat", "talking with gestures", "engaged", [5.5, 8], "gesture", "peer"),
   "chat-listen": define("chat", "listening to a colleague", "attentive", [6, 9], "lap", "peer"),
   "chat-laugh": define("chat", "sharing a light laugh with a colleague", "cheerful", [4.5, 6.5], "gesture", "peer"),
@@ -81,6 +94,8 @@ export type RoutineFrame = {
   handMode: HandMode;
   handMix: number;
   prop: PropRequest | null;
+  /** Fixed choreography. mix releases the solved joints without rewinding the action. */
+  studio?: { bite: number; sip: number; brew: number; reach: number; lower: number; swing: number; mix: number };
 };
 
 const KINDS = Object.keys(ROUTINES) as RoutineKind[];
@@ -101,6 +116,7 @@ const durationFor = (kind: RoutineKind, seed: string) => {
 export function chooseRoutine({ context, seed, visit, previousKind = null, needsHelp = false, hasCup = false, only = null, onPaper = false }: { context: RoutineContext; seed: string; visit: number; previousKind?: RoutineKind | null; needsHelp?: boolean; hasCup?: boolean; only?: readonly RoutineKind[] | null; onPaper?: boolean }): RoutineChoice | null {
   const available = KINDS.filter((kind) => {
     const r: Routine = ROUTINES[kind];
+    if (needsHelp && context === "board") return false;
     return r.context === context && (only === null || only.includes(kind)) && (!r.requiresCup || hasCup) && (!(needsHelp || hasCup) || !r.bothHands) && (!hasCup || !r.needsFreeCupHand) && (!hasCup || r.prop === null || r.prop === "cup");
   });
   if (available.length === 0) return null;
@@ -120,6 +136,7 @@ export function sampleRoutine({ kind, seed, age = 0, speaking = false, species =
   const routine: Routine = ROUTINES[kind];
   const duration = durationFor(kind, seed);
   const progress = clamp(age / duration);
+  if (routine.studio) return sampleStudio(kind, species ?? "otter", routine, progress, duration);
   const weight = smooth(progress / routine.preparation) * smooth((1 - progress) / routine.recovery);
   const active = clamp((progress - routine.preparation) / (1 - routine.preparation - routine.recovery));
   const phase = seedUnit(seed, "body-phase") * TAU;
@@ -131,8 +148,8 @@ export function sampleRoutine({ kind, seed, age = 0, speaking = false, species =
   switch (kind) {
     case "work-type": {
       const burst = pulse(active, 0.04, 0.37) + pulse(active, 0.57, 0.92);
-      d.bodyAngle = 0.035;
-      d.headAngle = 0.055;
+      d.bodyAngle = 0.095;
+      d.headAngle = 0.19;
       d.lookX = 0.006;
       d.nearArmAngle = 0.11 * Math.sin(age * 18 + phase) * burst;
       d.farArmAngle = 0.09 * Math.sin(age * 18 + phase + 2.4) * burst;
@@ -141,7 +158,7 @@ export function sampleRoutine({ kind, seed, age = 0, speaking = false, species =
     }
     case "work-read":
       d.bodyAngle = 0.018;
-      d.headAngle = 0.025 + 0.015 * sway;
+      d.headAngle = 0.18 + 0.025 * sway;
       d.lookX = 0.014 * Math.sin(active * Math.PI * 2);
       d.nearArmAngle = 0.02;
       d.farArmAngle = 0.015;
@@ -158,7 +175,7 @@ export function sampleRoutine({ kind, seed, age = 0, speaking = false, species =
       // Lean into the shallow page; short limbs do not stretch down to it.
       d.bodyAngle = 0.14;
       d.bodyY = 0.035;
-      d.headAngle = 0.085 * writing + 0.025;
+      d.headAngle = 0.075 * writing + 0.205;
       d.lookX = -0.008;
       d.nearArmAngle = 0.035 * Math.sin(age * 9) * writing;
       d.farArmAngle = 0.015;
@@ -176,7 +193,7 @@ export function sampleRoutine({ kind, seed, age = 0, speaking = false, species =
     case "rest-paper": {
       const peek=pulse(active,0.66,0.98);
       d.bodyAngle = -0.025;
-      d.headAngle = 0.42 + 0.018 * Math.sin(active * Math.PI * 4) - 0.12 * peek;
+      d.headAngle = 0.49 + 0.025 * Math.sin(active * Math.PI * 4) - 0.23 * peek;
       d.lookX = 0.014 * Math.sin(active * Math.PI * 4) + 0.025 * peek;
       d.nearArmAngle = 0.02;
       d.farArmAngle = -0.02;
@@ -187,7 +204,6 @@ export function sampleRoutine({ kind, seed, age = 0, speaking = false, species =
     case "stroll-sip": {
       const sipping = pulse(active, 0.08, 0.88);
       d.bodyAngle = -0.02;
-      if(kind==="stroll-sip"&&species==="hedgehog")d.bodyAngle-=.10*sipping;
       // Keep the drinking nod in the routine pose so an interrupted sip releases
       // it with the other head motion, even after the held cup's lift is cleared.
       // Meet the cup with a small head rotation at the existing neck socket.
@@ -238,20 +254,6 @@ export function sampleRoutine({ kind, seed, age = 0, speaking = false, species =
       d.farArmAngle = 0.55;
       d.blink = 0.85 * pulse(active, 0.08, 0.88);
       break;
-    case "window-gaze":
-      d.bodyAngle = 0.015;
-      d.headAngle = -0.1 + 0.012 * sway;
-      d.lookX = 0.027;
-      d.bodyY = 0.0025 * breath;
-      d.nearArmAngle = 0.035;
-      d.farArmAngle = 0.025;
-      break;
-    case "window-cloud":
-      d.bodyAngle = 0.02;
-      d.headAngle = -0.08 - 0.04 * Math.sin(active * Math.PI);
-      d.lookX = 0.035 * Math.sin(active * Math.PI - 0.5);
-      d.blink = 0.65 * pulse(active, 0.73, 0.9);
-      break;
     case "chat-talk": {
       const gesture = Math.sin(age * 2.3 + phase) ** 2;
       d.headAngle = (speaking ? 0.035 : 0.055) * Math.sin(age * 1.7);
@@ -301,10 +303,10 @@ export function sampleRoutine({ kind, seed, age = 0, speaking = false, species =
     }
     case "work-tired-prop": {
       // The face rests on a paw (the rig places the paw by species), which holds the head up above the
-      // laptop, eyes closing for a moment; the hedgehog and the bird, with nothing to lean on, sink lower.
+      // laptop, eyes closing for a moment; the bird lets its wings droop.
       d.bodyAngle = species === "fox" ? 0.05 : 0.02;
-      d.headAngle = species === "hedgehog" || species === "bird" ? 0.05 : -0.04;
-      d.headY = species === "hedgehog" || species === "bird" ? 0.008 : -0.004;
+      d.headAngle = species === "bird" ? 0.05 : -0.04;
+      d.headY = species === "bird" ? 0.008 : -0.004;
       d.blink = 0.95 * pulse(active, 0.3, 0.58);
       if (species === "bird") {
         // No paw to lean on: the wings droop instead.
@@ -324,7 +326,7 @@ export function sampleRoutine({ kind, seed, age = 0, speaking = false, species =
     }
     case "stroll-stretch": {
       // Each its own: the cat lengthens its back forward, the rabbit reaches up tall, the panda goes big,
-      // the hedgehog stays small; the rig places the paws.
+      // the chinchilla opens both arms; the rig places the paws.
       const shape: Record<Species, readonly [number, number, number]> = { otter: [-0.06, -0.09, -0.008], cat: [0.1, -0.04, 0.006], bird: [-0.03, -0.06, -0.004], dog: [-0.04, -0.05, -0.004], rabbit: [-0.05, -0.1, -0.014], fox: [-0.05, -0.06, -0.006], panda: [-0.08, -0.11, -0.01], hedgehog: [-0.03, -0.05, -0.004] };
       const [body, head, rise] = shape[species ?? "otter"];
       d.bodyAngle = body;
@@ -354,4 +356,60 @@ export function sampleRoutine({ kind, seed, age = 0, speaking = false, species =
   const done = progress === 1;
   const stage = done ? "done" : progress < routine.preparation ? "prepare" : progress > 1 - routine.recovery ? "recover" : "act";
   return { kind, label: routine.label, stage, progress, duration, done, poseDelta: d, handMode: routine.handMode, handMix, prop };
+}
+
+// The head nod is calibrated to the mouth and the reach of the far paw.
+const NOD: Record<Species, number> = { cat: .49, otter: .43, bird: .46, panda: .36, hedgehog: .31, fox: .34, dog: .2, rabbit: .24 };
+
+function sampleStudio(kind: RoutineKind, species: Species, routine: Routine, p: number, duration: number): RoutineFrame {
+  const hold = (a: number, b: number, c: number, d: number) =>
+    smooth((p - a) / (b - a)) * (1 - smooth((p - c) / (d - c)));
+  const weight = hold(0, .21, .77, 1), wave = Math.sin(TAU * p);
+  const d = zeroDelta(), nod = NOD[species];
+  const bite = kind === "rest-snack" ? hold(.07, .21, .31, .445) : 0;
+  const sip = kind === "rest-snack" ? hold(.56, .71, .8, .95)
+    : kind === "rest-short-armchair" ? hold(.17, .42, .57, .84) : 0;
+  const brew = kind === "pantry-brew" ? hold(.06, .32, .68, .96) : 0;
+  const reach = kind === "handoff-give" || kind === "handoff-take" ? hold(.07, .5, .5, .93) : 0;
+  const lower = kind === "tidy-walk-carry" ? hold(.68, .86, .89, 1) : 0;
+  switch (kind) {
+    case "board-inspect":
+      d.headAngle = -.14 * weight;
+      d.lookX = .022 * Math.sin(2 * TAU * p) * weight;
+      d.bodyAngle = -.022 * weight;
+      break;
+    case "rest-short-armchair":
+      d.bodyAngle = -.098 * weight + .067 * sip;
+      d.headAngle = -.05 * weight + (nod + .05) * sip;
+      break;
+    case "pantry-brew":
+      d.headAngle = .10 * weight + .035 * brew;
+      d.bodyAngle = .075 * brew;
+      d.lookX = .009 * wave * weight;
+      break;
+    case "rest-snack":
+      d.bodyAngle = .10 * hold(0, .05, .95, 1);
+      d.headAngle = .065 * weight + (nod - .065) * sip + (nod - .04 + .032 * Math.sin(18 * TAU * p)) * bite;
+      break;
+    case "handoff-give":
+    case "handoff-take":
+      d.bodyAngle = .095 * reach;
+      d.headAngle = .045 * reach + (kind === "handoff-take" ? .13 * hold(.54, .68, .71, .89) : 0);
+      break;
+    case "tidy-walk-carry":
+      d.bodyAngle = .09 * lower;
+      d.headAngle = .13 * lower;
+      break;
+    case "depart-satchel":
+      d.bodyAngle = .035 * weight;
+      break;
+    case "wait-error-puzzled":
+      d.headAngle = (-.11 + .014 * wave) * weight;
+      d.bodyAngle = (.035 + .009 * wave) * weight;
+      d.lookX = .008 * weight;
+      break;
+  }
+  const stage = p === 1 ? "done" : p < .21 ? "prepare" : p > .77 ? "recover" : "act";
+  return { kind, label: routine.label, stage, progress: p, duration, done: p === 1, poseDelta: d,
+    handMode: routine.handMode, handMix: weight, prop: null, studio: { bite, sip, brew, reach, lower, swing: 0, mix: 1 } };
 }

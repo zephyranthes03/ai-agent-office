@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "claude-duet",
+  "name": "Claude Duet",
+  "homepage": "https://claude.ai/",
+  "strategies": [],
+  "open": ["session_link", "focus_window"],
+  "controls": [],
+  "schedule": [],
+  "permissions": { "read_paths": [], "write_paths": [], "network": [], "spawn": [] }
+}

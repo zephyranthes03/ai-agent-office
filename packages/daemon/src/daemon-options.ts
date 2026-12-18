@@ -34,6 +34,9 @@ export type DaemonOptions = {
   desktop?: Desktop;
   /** The read-only viewer listener's address (`host[:port]`, loopback or private only); off when absent. */
   viewer?: string;
+  /** Opt-in MCP and webhook listener, bound only to IPv4 loopback. */
+  mcpPort?: number;
+  mcpHost?: string;
   /** How long to wait before binding the viewer again after a failure (tests); default 30 s. */
   viewerRetryMs?: number;
   /** A name a proxy on this machine serves the viewer under over HTTPS (`--viewer-host`, e.g. `tailscale serve`). */
@@ -81,5 +84,6 @@ export type DaemonHandle = {
   checkSchedule: () => void;
   /** The viewer listener's address, when one was asked for; `plain` when it is an unencrypted LAN address. */
   viewer: { url: string; plain: boolean } | null;
+  mcp?: { port: number; localUrl: string; publicUrl: string | null } | null;
   close: () => Promise<void>;
 };

@@ -1,49 +1,57 @@
-// The office's wall objects (the art run's flow-board-v1): a small wooden board on the left
-// side wall and a cabinet of monthly rewards on the right one, projected onto the room's own walls
-// with the scene's camera (a CSS perspective transform; no wall is painted). Small and glanceable on
-// the wall; selecting either opens its record in a dialog: the month or quarter with its chart and
-// stamps, today's issues, the year's rewards and each month's. Session names are set as text. The
-// pieces they are built from are in wall-parts.ts, how they hang on the walls in wall-mount.ts.
-import { ART_BASE, loadImage, loadJson } from "./art.ts";
+// Accessible targets for the painted rear wall and its record dialogs.
 import { boardView, DEFAULT_BOARD, monthsOf, shiftMonth } from "./board.ts";
+import { viewerMode } from "./client.ts";
 import { plural, t } from "./i18n/index.ts";
 import type { BoardRecord, BoardSettings, BoardView, Care, MonthView, Period } from "./board.ts";
 import type { Attention } from "./model.ts";
 import { NO_ATTENTION } from "./model.ts";
 import type { SceneStats } from "./scene.ts";
-import { COZY } from "./space.ts";
-import { invalidateMountSize, mount, slots } from "./wall-mount.ts";
-import { awardArt, cancelledLine, chart, empty, h, metrics, monthIndex, note, number, pendingMark, percent, periodMonths, progress, rewardText, smallStamps, stamps } from "./wall-parts.ts";
+import { createMcpDetails, renderScheduleDialog, wallStatus, type WallLive } from "./wall-status.ts";
+import { mount, type MonthlyFlow, type WallHits, type WallView } from "./wall-mount.ts";
+import { awardArt, cancelledLine, chart, empty, h, metrics, monthIndex, note, number, pendingMark, percent, periodMonths, rewardText, stamps } from "./wall-parts.ts";
 
 export type WallDeps = {
   stage: HTMLElement;
+  openNeedsTab: () => void;
+  openHomeTab: () => void;
+  openUsagePanel: () => void;
+  renderServices: () => void;
+  redraw?: () => void;
   /** The daemon's record of a year (null: the current one). */
   load: (year: number | null) => Promise<BoardRecord>;
   /** A session's name tag as the office shows it, or null for one it does not know. */
   nameOf: (id: string) => string | null;
 };
 export type Wall = {
-  /** Shows the wall objects (the main screen) or keeps them away (the phone viewer). */
-  enable: (on: boolean) => void;
-  setSettings: (settings: BoardSettings) => void;
+  setLive: (data: WallLive) => void;
+  preview: () => WallView | null;
+  /** Only the main listener offers records, quota and local actions. */
+  enable: (local: boolean) => void;
+  setSettings: (settings: BoardSettings, sharing: boolean) => void;
   setAttention: (attention: Attention) => void;
   /** Places the objects on the walls for the frame just drawn. */
   place: (stats: SceneStats) => void;
   refresh: () => void;
   /** Writes the objects and any open dialog again in the language shown. */
   relabel: () => void;
-  /** Whether one of the record dialogs is open (Esc belongs to it). */
+  /** Close top-layer dialogs on loss of access or a privacy transition. */
+  closeDialogs: () => void;
+  /** Whether a wall dialog is open (Esc belongs to it). */
   dialogOpen: () => boolean;
   destroy: () => void;
 };
 
-/** The wall objects' frame pictures (assets-cozy-v4/parts.json): each one's sheet, its size and its crop (source pixels). */
-type FrameParts = Record<"goal" | "cabinet", { image: string; size: [number, number]; rect: [number, number, number, number] }>;
-
-export function createWall({ stage, load, nameOf }: WallDeps): Wall {
+export function createWall({ stage, load, nameOf, redraw, openNeedsTab, openHomeTab, openUsagePanel, renderServices }: WallDeps): Wall {
+  let monthly: MonthlyFlow | null = null;
+  let earned = false;
+  let live: WallLive | null = null;
+  let status: ReturnType<typeof wallStatus> = {
+    vipCount: 0, mcp: { rows: [], warningCount: 0 }, schedule: { next: "—", active: 0, warnings: 0 },
+  };
   let settings: BoardSettings = DEFAULT_BOARD;
+  let screenShare = false;
   let attention: Attention = NO_ATTENTION;
-  let enabled = false;
+  let local = false;
   let known = false;
   const records = new Map<number, BoardRecord>();
   let today: string | null = null;
@@ -62,70 +70,39 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     apply();
   };
 
-  // Wall objects, behind the colleagues' targets.
-  const board = h("button", { type: "button", class: "wall-board", id: "wall-board" });
-  const shelf = h("div", { class: "reward-shelf" });
-  const caption = h("button", { type: "button", class: "display-caption" });
-  const rewards = h("section", { class: "reward-display", id: "reward-display" }, caption, shelf);
-  label(() => {
-    rewards.setAttribute("aria-label", t().wall.plaques);
-    caption.textContent = t().wall.seasons;
+  // Native, independent targets. No button owns a neighbouring hitbox.
+  const target = (id: string, dialog?: string) => h("button", {
+    type: "button", id, class: id, "aria-haspopup": dialog && "dialog", "aria-controls": dialog,
   });
-  const layer = h("div", { class: "office-wall", id: "office-wall", hidden: "" }, board, rewards);
+  const targets = {
+    vipSignboard: target("wall-vip-sign"), vipInbox: target("wall-vip-inbox"),
+    monthlyFlowBoard: target("wall-board", "board-dialog"), mcpChannelsBoard: target("wall-mcp-board", "mcp-dialog"),
+    scheduleBoard: target("wall-schedule-board", "schedule-dialog"), wallClock: target("wall-clock", "schedule-dialog"),
+    upperShowcaseHitbox: target("wall-trophy-upper", "archive-dialog"), lowerDrawersHitbox: target("wall-archive-drawers"),
+    quotaConsole: target("wall-quota-console"),
+  } satisfies Record<keyof WallHits, HTMLButtonElement>;
+  const board = targets.monthlyFlowBoard;
+  const display = h("span", { id: "reward-display", "aria-hidden": "true" });
+  targets.upperShowcaseHitbox.append(display);
+  const layer = h("div", { class: "office-wall", id: "office-wall", hidden: "" }, ...Object.values(targets));
   stage.querySelector(".actor-targets")?.before(layer);
+  const keys = Object.keys(targets) as (keyof WallHits)[];
   let lastScene: SceneStats | null = null;
-  let faces: ReturnType<typeof slots> | undefined;
   function place(stats: SceneStats): void {
-    const previous = lastScene;
     lastScene = stats;
-    if (previous === null || previous.layout.left !== stats.layout.left || previous.layout.right !== stats.layout.right ||
-        previous.layout.height !== stats.layout.height || previous.wall !== stats.wall || previous.mount !== stats.mount) {
-      faces = undefined;
-    }
-    const hidden = !enabled || today === null || stats.art !== "ready" || stats.layout.transitioning;
+    const hits = stats.wallHits;
+    const hidden = !known || !hits || stats.layout.transitioning;
     if (layer.hidden !== hidden) layer.hidden = hidden;
     if (hidden) return;
-    if (board.hidden === settings.show) board.hidden = !settings.show;
-    const rewardsHidden = settings.rewards === "none";
-    if (rewards.hidden !== rewardsHidden) rewards.hidden = rewardsHidden;
-    if (board.hidden && rewards.hidden) return;
-    faces ??= slots(stats.layout, stats);
-    if (!board.hidden) mount(board, faces.board, stats);
-    if (!rewards.hidden) mount(rewards, faces.rewards, stats);
-  }
-  const sizes = new ResizeObserver((entries) => {
-    for (const entry of entries) invalidateMountSize(entry.target);
-    if (lastScene !== null) place(lastScene);
-  });
-  sizes.observe(board, { box: "border-box" });
-  sizes.observe(rewards, { box: "border-box" });
-  // The cozy v4 frames (the art run's flow-board-v4: a sage-framed paper board, a cream cabinet), laid
-  // in once the private art is there: the board's cut out of its sheet as a picture of its own (the
-  // style lays it as a border image, so its corners keep their shape at the board's width), the
-  // cabinet's as a background cut to its crop. Without the art the style's own drawn frames stay.
-  void (async () => {
-    const parts = await loadJson<FrameParts>(`./${COZY}/parts.json`);
-    for (const name of ["goal", "cabinet"] as const) {
-      const { image, size, rect } = parts[name];
-      const picture = await loadImage(`./${COZY}/${image}`);
-      const [x, y, w, h] = rect;
-      const [iw, ih] = size;
-      if (name === "goal") {
-        const crop = document.createElement("canvas");
-        crop.width = w;
-        crop.height = h;
-        crop.getContext("2d")?.drawImage(picture, x, y, w, h, 0, 0, w, h);
-        const blob = await new Promise<Blob | null>((done) => crop.toBlob(done));
-        if (blob === null) throw new Error("the board's frame could not be cut out");
-        layer.style.setProperty("--goal-art", `url("${URL.createObjectURL(blob)}")`);
-        continue;
-      }
-      layer.style.setProperty(`--${name}-art`, `url("${new URL(`${COZY}/${image}`, new URL(ART_BASE, document.baseURI)).href}")`);
-      layer.style.setProperty(`--${name}-art-size`, `${(iw / w) * 100}% ${(ih / h) * 100}%`);
-      layer.style.setProperty(`--${name}-art-position`, `${(x / (iw - w)) * 100}% ${(y / (ih - h)) * 100}%`);
+    for (const key of keys) {
+      const button = targets[key];
+      const hide = key === "monthlyFlowBoard" ? !local || !settings.show || !today :
+        key === "upperShowcaseHitbox" ? !local || settings.rewards === "none" || !today :
+        key === "quotaConsole" && !local;
+      if (button.hidden !== hide) button.hidden = hide;
+      if (!hide) mount(button, hits[key]);
     }
-    layer.dataset["art"] = "";
-  })().catch((error: unknown) => console.warn("agent-office: the board's frame pictures are not available; plain frames are drawn", error));
+  }
 
   // Dialogs: the board's record, a month's record, the year's rewards.
   const dialogs: HTMLDialogElement[] = [];
@@ -177,6 +154,52 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     archiveGroup.setAttribute("aria-label", t().wall.archiveGrouping);
   });
 
+  const mcpTitle = h("h2", { id: "mcp-dialog-title" });
+  const scheduleTitle = h("h2", { id: "schedule-dialog-title" });
+  const mcpDialog = dialog("mcp-dialog", "detail-dialog wall-status", mcpTitle);
+  const scheduleDialog = dialog("schedule-dialog", "detail-dialog wall-status", scheduleTitle);
+  const mcp = createMcpDetails(mcpDialog.body, renderServices);
+  mcpDialog.root.addEventListener("close", () => { if (!mcpDialog.root.open) mcp.clear(); });
+  label(() => {
+    mcpTitle.textContent = t().wall.channels;
+    scheduleTitle.textContent = t().schedules.title;
+    targets.upperShowcaseHitbox.setAttribute("aria-label", t().wall.archiveTitle);
+    targets.lowerDrawersHitbox.setAttribute("aria-label", t().wall.drawers + " · " + t().page.home);
+  });
+  function updateStatus() {
+    if (!live) return;
+    status = wallStatus(live, screenShare);
+    const { vipCount, mcp: channels, schedule } = status;
+    const words = t().wall;
+    const needs = t().page.needs + " · " + vipCount;
+    targets.vipSignboard.setAttribute("aria-label", "VIP · " + needs);
+    targets.vipInbox.setAttribute("aria-label", words.inbox + " · " + needs);
+    targets.mcpChannelsBoard.setAttribute("aria-label", [words.channels, channels.warningCount ? "! " + channels.warningCount : "",
+      ...channels.rows.map(row => row.label + (row.count ? " " + row.count : ""))].filter(Boolean).join(" · "));
+    const tasks = [t().schedules.title, schedule.next, t().schedules.active(schedule.active),
+      schedule.warnings ? "! " + schedule.warnings : ""].filter(Boolean).join(" · ");
+    targets.scheduleBoard.setAttribute("aria-label", tasks);
+    targets.wallClock.setAttribute("aria-label", words.clock + " · " + tasks);
+    const q = local && live.quota;
+    targets.quotaConsole.setAttribute("aria-label", t().usage.title + (q ? " · " + (q.mode === "tokens" ? t().usage.tokensShort(q.text) : q.text) : ""));
+    if (mcpDialog.root.open) mcp.render(live, local, screenShare);
+    if (scheduleDialog.root.open) renderScheduleDialog(scheduleDialog.body, live, screenShare);
+  }
+  targets.vipSignboard.addEventListener("click", openNeedsTab);
+  targets.vipInbox.addEventListener("click", openNeedsTab);
+  targets.lowerDrawersHitbox.addEventListener("click", openHomeTab);
+  targets.quotaConsole.addEventListener("click", () => { if (local) openUsagePanel(); });
+  targets.mcpChannelsBoard.addEventListener("click", () => {
+    if (!live) return;
+    mcp.render(live, local, screenShare);
+    mcpDialog.root.showModal();
+  });
+  for (const button of [targets.scheduleBoard, targets.wallClock]) button.addEventListener("click", () => {
+    if (!live) return;
+    renderScheduleDialog(scheduleDialog.body, live, screenShare);
+    scheduleDialog.root.showModal();
+  });
+
   const view = (p: Period, m: string) => boardView(records, today!, settings, attention, p, m);
   const thisYear = () => Number(today!.slice(0, 4));
 
@@ -184,79 +207,40 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     const words = t().wall;
     const v = view("month", today!.slice(0, 7));
     let heading = words.presets[settings.preset];
-    const periodText = settings.preset === "health" ? words.healthPeriod(today!.slice(5, 7), today!.slice(8, 10)) : words.boardPeriod(thisYear(), monthIndex(today!));
-    let body: Node[];
-    if (settings.preset === "health") {
-      body = v.today.observed
-        ? [
-            h("div", { class: "health-summary" }, h("span", { class: "health-mark" }, "!"), h("div", { class: "health-copy" }, h("strong", {}, String(v.today.currentIssues)), h("span", {}, plural(words.sessionsToCheck, v.today.currentIssues)))),
-            h("div", { class: "health-list" }, h("div", {}, h("span", {}, words.issuesToday), h("b", {}, words.sessions(v.today.affectedSessions))), h("div", {}, h("span", {}, words.approvalWaits), h("b", {}, words.sessions(v.today.approvalWaits)))),
-          ]
-        : [h("div", { class: "board-empty" }, h("strong", {}, "—"), h("p", {}, words.nothingToday))];
-    } else if (!v.hasRecords) {
-      body = [h("div", { class: "board-empty" }, h("strong", {}, "···"), h("p", {}, v.coverageLabel), h("p", {}, words.drawnLater))];
-    } else {
-      if (settings.preset === "goal" && v.target === null) heading = words.monthRecord;
-      const unit = settings.preset === "rhythm" || v.target === null ? plural(words.times, v.total ?? 0) : `/ ${number(v.target)}`;
-      // The office's own board leads with how the turns went; how many ended moves to the line below.
-      const care = settings.preset === "combined" && v.care !== null && v.care.soloPercent !== null ? v.care : null;
-      body = [
-        care !== null
-          ? h("div", { class: "board-number" }, h("strong", {}, `${care.soloPercent}%`), h("span", {}, words.soloTurns))
-          : h("div", { class: "board-number" }, h("strong", {}, number(v.total)), h("span", {}, unit), settings.preset !== "rhythm" && v.percent !== null && h("em", {}, `${v.percent}%`)),
-        // Room for the line of figures below: the default board keeps a goal's progress, not the daily chart.
-        settings.preset !== "rhythm" && v.target !== null ? progress(v) : care === null && chart(v, today!, { compact: true }),
-      ].filter((node): node is HTMLElement => node !== false);
-      if (settings.preset === "goal") body.push(...[smallStamps(v)].filter((node): node is HTMLElement => node !== null));
-      if (care !== null)
-        body.push(
-          h(
-            "div",
-            { class: "board-summary" },
-            h("span", {}, words.stoppedTurns, h("b", {}, percent(care.stoppedPercent))),
-            h("span", {}, words.longWaits, h("b", { class: care.longWaits > 0 ? "issue-value" : undefined }, words.count(care.longWaits))),
-            h("span", {}, words.endedTurns, h("b", {}, v.target === null ? number(v.total) : `${number(v.total)} / ${number(v.target)}`)),
-          ),
-        );
-      else if (settings.preset === "combined") body.push(h("div", { class: "board-summary" }, h("span", {}, words.completedToday, h("b", {}, number(v.today.completed))), h("span", {}, words.issuesNow, h("b", { class: "issue-value" }, String(v.today.currentIssues)))));
-    }
-    board.replaceChildren(h("div", { class: "board-heading" }, h("span", {}, heading), h("small", {}, periodText)), ...body);
+    const health = settings.preset === "health";
+    if (settings.preset === "goal" && v.target === null) heading = words.monthRecord;
+    const solo = settings.preset === "combined" ? v.care?.soloPercent : null;
+    const metric = health ? number(v.today.observed ? v.today.currentIssues : null)
+      : solo != null ? percent(solo) : settings.preset === "goal" && v.percent !== null ? percent(v.percent) : number(v.total);
+    earned = v.stamps.at(-1)?.earned === true;
+    monthly = { heading: settings.preset === "combined" ? words.flow : heading, metric,
+      values: v.series.map(day => day.value), todayIndex: v.series.findIndex(day => day.key === today),
+      stamps: health || v.target === null ? [] : v.stamps.map(stamp => stamp.earned) };
+    // The canvas owns the lettering. Keep a single clipped text summary for the record.
+    board.replaceChildren(h("span", { class: "sr-only" },
+      h("span", { class: "board-heading" }, h("span", {}, heading)),
+      h("span", { class: "board-number" }, metric, solo != null && words.soloTurns),
+      solo != null && v.care && h("span", { class: "board-summary" }, words.longWaits, words.count(v.care.longWaits))));
     const summary = settings.preset === "health" ? words.healthSummary(v.today.currentIssues) : settings.preset === "combined" && v.care?.soloPercent != null ? words.careSummary(v.title, `${v.care.soloPercent}%`, number(v.total)) : words.turnsSummary(v.title, number(v.total));
     board.setAttribute("aria-label", words.boardLabel(heading, summary));
-  }
-
-  function renderShelf(): void {
-    rewards.dataset["display"] = settings.rewards;
-    const all = monthsOf(records, today!, settings, thisYear());
-    const current = all[monthIndex(today!)]!;
-    const shown = [...all.filter((m) => m.key < current.key && m.earned).slice(-2), current];
-    shelf.replaceChildren(
-      ...shown.map((m) =>
-        h(
-          "button",
-          { type: "button", class: "shelf-award", "data-month": m.key, "aria-label": t().wall.viewRecord(`${m.label} ${rewardText(m)}`) },
-          m.earned ? awardArt(m) : h("span", { class: "award-pending" }, pendingMark(m)),
-          h("span", {}, `${m.label}${m.earned ? "" : m.isCurrent ? t().wall.inProgress : t().wall.record}`),
-        ),
-      ),
-    );
   }
 
   function render(): void {
     if (today === null) return;
     renderBoard();
-    renderShelf();
+    display.dataset["display"] = settings.rewards;
     if (boardDialog.root.open) renderBoardDialog();
     if (archiveDialog.root.open) renderArchive();
   }
 
-  /** Today's sessions with an issue, by name (set as text); a session the office no longer knows by its id. */
+  /** Only show an unknown session's id outside screen sharing. */
   function issueRows(v: BoardView): HTMLElement {
+    const label = (id: string) => nameOf(id) ?? (screenShare ? t().format.otherSession : id);
     return h(
       "div",
       { class: "issue-rows" },
       ...v.today.issues.map((issue) =>
-        h("div", { class: "issue-row" }, h("span", { class: "issue-symbol" }, issue.current ? "!" : "↩"), h("div", {}, h("b", {}, nameOf(issue.session) ?? issue.session), h("small", {}, t().wall.issues[issue.kind])), h("span", { class: issue.current ? "issue-current" : "issue-cleared" }, issue.current ? t().wall.needsLook : t().wall.resolved)),
+        h("div", { class: "issue-row" }, h("span", { class: "issue-symbol" }, issue.current ? "!" : "↩"), h("div", {}, h("b", {}, label(issue.session)), h("small", {}, t().wall.issues[issue.kind])), h("span", { class: issue.current ? "issue-current" : "issue-cleared" }, issue.current ? t().wall.needsLook : t().wall.resolved)),
       ),
     );
   }
@@ -376,16 +360,14 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
   }
 
   board.addEventListener("click", () => {
-    if (today === null) return;
+    if (!local || !settings.show || today === null) return;
     period = "month";
     month = today.slice(0, 7);
     renderBoardDialog();
     boardDialog.root.showModal();
   });
-  rewards.addEventListener("click", (event) => {
-    const award = (event.target as Element).closest<HTMLElement>("[data-month]");
-    if (award !== null) showMonth(award.dataset["month"]!);
-    else if (today !== null) {
+  targets.upperShowcaseHitbox.addEventListener("click", () => {
+    if (local && settings.rewards !== "none" && today !== null) {
       renderArchive();
       archiveDialog.root.showModal();
     }
@@ -413,26 +395,49 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     today = record.today;
     records.set(record.year, record);
     render();
+    redraw?.();
     // The first record may arrive after the empty or paused scene has stopped drawing.
     if (lastScene !== null) place(lastScene);
   }
   function refresh(): void {
     clearTimeout(refreshTimer);
-    if (!enabled || !known) return;
+    if (!local || !known) return;
     reload().catch((error: unknown) => console.error("agent-office: board record unavailable", error));
     // A quiet office still crosses midnight.
     refreshTimer = setTimeout(refresh, 300_000);
   }
 
+  function closeDialogs() {
+    for (const dialog of dialogs) if (dialog.open) dialog.close();
+    boardDialog.body.replaceChildren();
+    mcp.clear();
+    scheduleDialog.body.replaceChildren();
+  }
+
   return {
+    closeDialogs,
+    preview: () => ({
+      ...status, screenShare, monthly: local && settings.show ? monthly : null,
+      rewards: local && settings.rewards !== "none" && today !== null,
+      earned: local && settings.rewards !== "none" && earned,
+      quota: local ? live?.quota ?? null : null,
+    }),
+    setLive(data) {
+      live = data;
+      updateStatus();
+    },
     enable(on) {
-      enabled = on;
+      local = on && !viewerMode;
       if (lastScene !== null) place(lastScene);
       refresh();
     },
-    setSettings(next) {
+    setSettings(next, sharing) {
+      if (sharing && !screenShare) closeDialogs();
+      screenShare = sharing;
       settings = next;
       known = true;
+      render();
+      updateStatus();
       if (lastScene !== null) place(lastScene);
       refresh();
     },
@@ -453,13 +458,16 @@ export function createWall({ stage, load, nameOf }: WallDeps): Wall {
     refresh,
     relabel() {
       for (const apply of labels) apply();
+      updateStatus();
+      mcp.relabel();
       render();
       if (monthDialog.root.open && shownMonth !== null) showMonth(shownMonth);
     },
     dialogOpen: () => dialogs.some((d) => d.open),
     destroy() {
       clearTimeout(refreshTimer);
-      sizes.disconnect();
+      local = false;
+      mcp.clear();
       lastScene = null;
       layer.remove();
       for (const d of dialogs) d.remove();

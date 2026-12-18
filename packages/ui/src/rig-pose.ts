@@ -11,20 +11,26 @@ export const ease = (x: number) => {
 };
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
+/** Choose one winding for the whole release. A forward gesture raises
+ * the paw in front of the face, a hanging one behind the shoulder. */
+export function raisedPawAngle(from: DrawOptions["raiseFrom"]) {
+  const forward = from === "yawn" || from === "chin" || from === "prop" || from === "gesture" || from === "paper" || from === "carry";
+  return (forward ? -Math.PI : Math.PI) + 1.36;
+}
+
 /**
- * The pose a figure is drawn in: the scene's pose with its routine's changes added (not to a paw
- * kept for the help gesture), the blink within its range, and both paws off the floor on a cushion.
+ * Blend the whole routine with the base pose. The hand solver raises the
+ * help paw from that pose, including the first frame of an interruption.
  */
 export function posed(options: DrawOptions): Pose {
-  const { species: name, sit = 0, routine = null, reserveNearHand = false, support = null } = options;
+  const { species: name, sit = 0, routine = null, support = null } = options;
   const pose: Pose = { ...options.pose };
   if (routine)
-    for (const [key, value] of Object.entries(routine!.poseDelta) as [
+    for (const [key, value] of Object.entries(routine.poseDelta) as [
       keyof RoutineFrame["poseDelta"],
       number
     ][])
-      if (!(reserveNearHand && key === "nearArmAngle"))
-        pose[key] = (pose[key] || 0) + value;
+      pose[key] += value;
   pose.blink = clamp(pose.blink);
   if (support && sit > 0) {
     pose.nearFoot = { ...pose.nearFoot, stance: false };
@@ -67,23 +73,29 @@ export function createRigPose(characters: Record<Species, Character>) {
     const bodyAngle = turning ? 0 : pose.bodyAngle - sit * (support ? .10 : .025);
     const rotate = (p: Point) => ({ x: bodyX + p.x * Math.cos(bodyAngle) - p.y * Math.sin(bodyAngle), y: bodyY + p.x * Math.sin(bodyAngle) + p.y * Math.cos(bodyAngle) });
     const seatPixel = rig.soles.torso;
-    const contact = deskSeat && !support ? torso.seatSupport : { x: seatPixel.x / torso.rect.width, y: seatPixel.y / torso.rect.height };
-    if (!contact) throw new Error("Missing desk seat support for " + name);
+    // Desks, the armchair and both stools all register the same haunch landmark.
+    const contact = deskSeat || support ? torso.seatSupport : { x: seatPixel.x / torso.rect.width, y: seatPixel.y / torso.rect.height };
+    if (!contact) throw new Error("Missing seat support for " + name);
     const seatLocal = { x: (contact.x - torso.pivot.x) * tw, y: (contact.y - torso.pivot.y) * th };
     const joint = (key: keyof Character["joints"]) => ({ x: (rig.joints[key].x - torso.pivot.x) * tw, y: (rig.joints[key].y - torso.pivot.y) * th + (key === "nearArm" || key === "farArm" ? shoulderDrop : 0) });
-    const deskOffset = { x: 0, y: 0 };
     const deskMix = deskSeat && !support && !turning ? ease(clamp(sit / .55)) : 0;
-    if (deskSeat && deskMix > 0) {
-      // The seat supports the body. Lean about that point, never chase a hand target.
+    const seatMix = support ? sit : deskMix;
+    if (seatMix > 0 && !turning) {
+      // Lean about the seat so the hit target and badges stay still once seated.
       const rotatedX = seatLocal.x * Math.cos(bodyAngle) - seatLocal.y * Math.sin(bodyAngle);
       const rotatedY = seatLocal.x * Math.sin(bodyAngle) + seatLocal.y * Math.cos(bodyAngle);
-      bodyX += (seatLocal.x - rotatedX) * deskMix;
-      bodyY += (seatLocal.y - rotatedY - pose.bodyY * 110) * deskMix;
-      deskOffset.x = (deskSeat.chair.seat.x - originX - seatLocal.x * unit * direction) * deskMix;
-      deskOffset.y = (deskSeat.chair.seat.y - y - (baseY + seatLocal.y) * unit) * deskMix;
+      bodyX += (seatLocal.x - rotatedX) * seatMix;
+      bodyY += (seatLocal.y - rotatedY - pose.bodyY * 110) * seatMix;
     }
-    const renderOffsetY = support && sit > 0 ? sit * (support.y - y - rotate(seatLocal).y * unit) : deskOffset.y;
-    return { unit, turning, yaw, torso, tw, th, bodyX, bodyY, bodyAngle, seatFootMix, rotate, seatLocal, deskMix, renderOffsetY, renderOffsetX: deskOffset.x, joint };
+    const seat = support ?? deskSeat?.chair.seat;
+    let renderOffsetX = 0, renderOffsetY = 0;
+    if (seat && seatMix > 0) {
+      // A settled cushion has the same fixed pivot as a desk. Use it directly to avoid round-off.
+      const anchor = support && (sit !== 1 || turning) ? rotate(seatLocal) : { x: seatLocal.x, y: baseY + seatLocal.y };
+      renderOffsetX = (seat.x - originX - anchor.x * unit * direction) * seatMix;
+      renderOffsetY = (seat.y - y - anchor.y * unit) * seatMix;
+    }
+    return { unit, turning, yaw, torso, tw, th, bodyX, bodyY, bodyAngle, seatFootMix, rotate, seatLocal, deskMix, renderOffsetY, renderOffsetX, joint };
   }
   function placement(options: DrawOptions): Point {
     const { species, turn = 0, sit = 0, support = null, deskSeat = null, x, y, height, direction = 1, shoulderDrop = 0 } = options;

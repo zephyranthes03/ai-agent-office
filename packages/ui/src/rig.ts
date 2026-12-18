@@ -6,14 +6,15 @@
 // shoulders, while held props follow the actual palms; props are drawn
 // between the far and near arm. On a sofa or stool the single torso rests on the cushion;
 // its original haunches and paws move continuously into a species-specific seated pose.
-// The bird instead tucks its small feet behind its belly. One more face per species
-// (assets-expression, 2026-11-05): blank (open eyes gone far off, a flat mouth). The sheet's tired
+// The bird instead tucks its small feet behind its belly. The v5 atlas supplies
+// blank and puzzled faces for each species. The sheet's tired
 // faces are no longer drawn: a long turn shows in a bubble outside the character.
 // Not a character-pack runtime. Positions are character units (height 110).
 import { loadRigAssets } from "./rig-assets.ts";
 import { createRigDraw } from "./rig-draw.ts";
 import { createRigPose } from "./rig-pose.ts";
 import { createRigShapes } from "./rig-shapes.ts";
+import { brewSpot, handoffMark } from "./rig-studio.ts";
 import type { Rigs } from "./rig-types.ts";
 import type { Identity } from "./identity.ts";
 import type { Pose } from "./motion.ts";
@@ -26,7 +27,7 @@ export async function createRigs(): Promise<Rigs> {
   const shapes = createRigShapes(assets.characters);
   const kinematics = createRigPose(assets.characters);
   const { placement, footBase, projectGait, hipOffset } = kinematics;
-  const draw = createRigDraw(assets, shapes, kinematics);
+  const draw = await createRigDraw(assets, shapes, kinematics);
   const portraits = new Map<string, string>();
 
   function portrait(species: Species, appearance: Identity, pose: Pose): string {
@@ -38,11 +39,20 @@ export async function createRigs(): Promise<Rigs> {
     canvas.height = 144;
     const ctx = canvas.getContext("2d");
     if (ctx === null) throw new Error("Canvas 2D is not available");
-    draw(ctx, { species, appearance, pose, x: 72, y: 222, height: 220, turn: 0.5, shadow: false });
+    // Fit the front head including ears, leaving enough of the coloured jacket
+    // to identify a session even in the small list avatar.
+    const { neckY, headHeight } = shapes.frontShapes[species];
+    const unit = Math.min(130 / assets.characters[species].frontHeadWidth, 114 / headHeight);
+    const top = neckY - .9 * headHeight;
+    draw(ctx, { species, appearance, pose, x: 72, y: 5 - top * unit, height: 110 * unit, turn: 0.5, shadow: false });
     const url = canvas.toDataURL("image/png");
     portraits.set(key, url);
     return url;
   }
 
-  return { draw, placement, portrait, hipOffset, footBase, projectGait };
+  return {
+    draw, placement, portrait, hipOffset, footBase, projectGait,
+    brewSpot: (...args) => brewSpot(assets, shapes, kinematics, ...args),
+    handoffMark: (...args) => handoffMark(assets, shapes, kinematics, ...args),
+  };
 }

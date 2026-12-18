@@ -1,101 +1,125 @@
 ---
-summary: The one office space and the list of every session beside it, where numbers live (the lobby board's summary row, service cards, timetable board), the hover card, and the rules for head labels above characters.
-read_when: You render the list beside the scene, a board, the hover card or a head label, add a displayed item, or change label settings and overlap handling.
+summary: Office lighting, Mini Desk Strip, nine wall buttons, keyboard navigation, the session list, tethered badges, brief counts and hover previews.
+read_when: You change the office lighting, Mini Desk Strip, HUD, wall targets, list rows, name labels, brief indicators or previews.
 ---
 
 # Boards and head labels
 
-Numbers and long information go on static boards. The label above a character shows only the short items chosen in settings. Characters move and overlap, so head labels have a length limit and overlap rules.
-
-The waiting cat only waits where it is, with its marker; its project and state are read from the list beside the scene and from the lobby board.
+Use the summary bar to see who needs you, the wall for live status and records, and the list to find a session by name. The [studio](spaces.md) fits the whole office in one view. A character's marker follows it as it moves.
 
 ## One space and the list beside it
 
-However many sessions there are, the office is one space on one screen: it is never split into rooms, tabs or a scrolling floor because of their number. Characters may overlap a little and share furniture. A session that needs you or runs long always has its own character, placed with the least overlap in this order: approval or input wait, failed, silent, long, then the rest. Whether every other session also gets its own character, or fewer characters stand for them, is still open; until it is decided, every session is one character.
+On desktop and landscape screens the session list sits beside the office. The office stays in view when a long panel makes the page scroll.
 
-In the desktop and landscape layouts a list of every session stays beside the office, with six tabs (when the list and its card make the page taller than the window, the page scrolls but the office stays pinned in view, drawn to fit the screen; owner, 2026-11-01):
+| Tab | Sessions shown |
+| --- | --- |
+| **Needs you** | Approval and input waits, failed turns, sessions lost mid-turn and missed scheduled runs in [attention order](notifications.md), then any other sessions with unread briefs. Each session appears once. |
+| **Working** | Sessions in a turn, including those waiting on a child or dependency. |
+| **Resting** | Sessions between turns in the main office, including a clean finish or an interruption. |
+| **Lounge** | Newly opened sessions, longer breaks in the expanded lounge, scheduled stand-ins near a known run and linked threads waiting there between runs. |
+| **All** | Active sessions still in the office, including the lounge and sessions with no signal. Watched sessions appear first. Internal threads stay hidden unless enabled on this device. |
+| **Home** | Top-level sessions that went away, were hidden, ended or were lost mid-turn, latest departure first. Filter by agent, departure time or a failed or lost turn. |
 
-- **Needs you**, in the order of the attention list ([notifications.md](notifications.md));
-- **Working**: sessions in a turn (working, or waiting only on a child or dependency);
-- **Resting**: sessions whose turn is over and that wait for the next instruction (`idle` or `done`). A session whose last turn ended cleanly (the ready entry) and one that was opened, cleared or interrupted without finishing a turn are the same to the owner, so they are listed and counted together; the first keeps its check and the time its turn ended (owner, 2026-10-28);
-- **Waiting room** ("대기실", owner, 2026-11-01: the tab row lacked it, so 전체 did not add up to the tabs beside it): who sits on a bench — sessions only opened, sessions gone quiet, scheduled tasks' stand-ins and a scheduled task's thread between its runs — in the fixed order of session start; the same number as the summary row's 대기실;
-- **All**, in the fixed order of session start: who is in the office — working, resting, waiting for you, sessions only opened and sessions gone quiet (both sitting on a bench in the waiting room, until a first prompt or a signal takes them in), and scheduled tasks whose run is near (on a bench too, "예약 09:00", until the run starts, unless the task's own thread is a session the daemon knows: then that session carries the task, with the "예약" chip, and there is no second figure; after a run it rests at its desk for `schedule.rest_after_min` (5 minutes) and then waits on a bench in the waiting room ("예약 대기 · 다음 HH:MM", the "◷ HH:MM" marker) until it goes home or its run starts, coming back to the bench an hour before the next run; owner, 2026-11-01; a helper — a subagent — is listed right under the session it works for, indented, with "↳" and that session's name); sessions gone home are on the Home tab instead, and the apps' own threads ("앱 내부 작업") are listed only while "앱 내부 작업 보기" above the list is ticked (off by default, remembered on this device; owner, 2026-10-30);
-- **Home** ("퇴근", owner, 2026-10-29): sessions that left the office — away after a long rest, sent home with "목록에서 숨기기", ended by their agent, or lost mid-turn — latest first, each with how its last turn ended (정상 완료, Esc로 중단, 취소됨, 실패; 작업 중 종료 for a lost one). The daemon remembers an ended session for a day. Three condition rows above the list narrow it: the agent (전체, Claude Code, Codex), when the session left (1시간, 2시간, 오늘 by this device's day, 전체) and 확인 필요만 (lost mid-turn or failed: the two kinds that never leave the office on their own; an Esc was the owner's own doing); the choice is kept on this device only, and the number on the tab is the rows under these conditions (owner, 2026-10-31: the tab had counted every session that left while the list showed only today's), as the All tab's number follows its checkbox; the search box narrows the rows only. Its card keeps "세션 열기", which reopens an ended session with the agent's own resume command; a session that does anything again comes back into the office by itself.
+Working, Resting, Lounge and All use the order in which the office first saw the sessions, grouping helpers under their parent where possible. Search narrows the rows. The Home count follows the saved filters and the All count follows the internal-thread setting. Reading an entry leaves its status unchanged.
 
-Working, Resting, Waiting room and All keep the order of session start. The summary row's counts open the matching tab. Clicking the tab already shown closes the whole side panel (the office alone fills the view, as "크게 보기" does without the full screen), and so does the "목록 닫기 »" button at the panel's head; a handle on the right edge ("목록", with the needs-you number) opens it again, as do a summary count, a `#tab=` link and Esc; the choice is kept on this device (owner, 2026-11-01: "탭 닫힘이라는게 오른쪽에 존재하는 탭 전체가 열리고 닫히고 하는거였어"). The window's size never changes with the panel: the office fills whatever width is left (owner, 2026-11-01, after trying a window that widened for the panel). A session with work handed to another session (the Claude app's cloud sessions) wears a "위임 N" chip on every tab, home included; its row at rest reads "쉬는 중 · 클라우드 N건 돌아오길 기다림", its marker while resting is "⋯ 위임" (after needs-you, quiet and long, before the finished turn's tick), and its card ends with "위임한 일" (where, who asked, since when, how many came back); after a day without a result the chip fades and the card says "돌아오지 않음". The tab and the counts follow the session's own state: a delegation is a layer, not a state (owner, 2026-11-01).
+A linked task can share a session's row and schedule chip. A delegation chip shows outstanding work on any tab, including Home. During a break the row shows the outstanding delegation before the finished-turn check. The card lists destinations, start times and results. The chip fades after a day without a result. The session's own state still determines its tab.
 
-Below the office is the waiting room (owner, 2026-10-31): a separate room joined to the office by a door, with benches in rows and a front door out. A session only opened sits on a bench there ("열리기만 함 · 출근 대기") until its first prompt takes it to a desk, and so does a session gone quiet ("신호 없음", faded, from 15 minutes of silence until it goes home at 30; owner, 2026-11-01) until its next signal, and a scheduled task from `schedule.bench_before_min` (default 60 minutes) before its run ("예약 09:00", the task's name, faded; a missed occurrence carries the needs-you mark, an unwatched one says "실행 확인 못 함"; owner, 2026-11-01) until the run starts, and a scheduled task's own thread between its runs ("예약 대기 · 다음 09:00", not faded, from `schedule.rest_after_min` after its turn until it goes home or its run starts; owner, 2026-11-01); a session leaving the office (away after a long rest, sent home, ended) sits on a bench a moment and walks out of the front door, after which it is on the Home tab only. The room grows a row at a time as benches are needed. "대기실 끄기" on the office switches it off (remembered on this device): the office alone fills the view, sessions only opened are not drawn, and a session leaving fades out.
+Use a summary count to open its tab. Clicking the selected tab or **Close list** closes the side panel. The list handle, a summary count, a `#tab=` link or Esc can bring it back. The device remembers the choice. The office resizes within the window.
 
-The list has search. Opening it never covers the scene, and reading a problem never requires finding a character first. It takes over the session list of the room whiteboard. Reading an entry does not resolve it.
+A new session can wait in the lounge for up to ten minutes before its first turn. A quiet session keeps its place in the main office. Scheduled stand-ins normally arrive 15 minutes before a known run. A completed turn can lead to a longer break after three minutes. **Collapse lounge** brings resting colleagues inside and hides the figures for new arrivals and stand-ins while preserving their rows. See [arrivals, breaks and departures](spaces.md#arrivals-breaks-and-departures).
+
+## Office lighting
+
+The lighting button before **Full view** cycles through **Day → Sunset → Cozy Night → Auto → Day**. Click either brass wall sconce to do the same. The office starts in Day even on a dark device. Auto follows local time and uses Cozy Night whenever the device prefers dark mode.
+
+**Settings → Office lighting** applies immediately and remembers the choice on this device. You can close Settings without pressing Save. Sunset warms the controls and panels and keeps the amber **Needs you** border aligned with the office edge. Cozy Night gives the panels a dark brown background.
+
+In both evening modes, soft indirect light keeps faces and work surfaces clear. The rear-wall sconces cast light down to the baseboard and floor. A desk lamp lights up when a colleague at that desk is working, waiting on a dependency or asking for help. Empty desks stay dark. This includes the VIP desk even when the VIP sign shows a count.
+
+## Mini Desk Strip
+
+On desktop, choose **Mini desk** in the office header to switch to `#mode=strip`. In the Electron app you can also check **Mini desk strip** in the tray. The same window floats in the lower-right corner at about 420 × 136 pixels. The strip shares the studio's lighting setting and pauses the hidden room animation. The header button is hidden on phones and the read-only viewer.
+
+The strip shows up to five colleagues, first those who need you and then those working. When both groups are empty it shows up to three resting colleagues. Select a colleague to open their [card](click-panel-and-controls.md#detail-panel) in the full studio. Select the plain number (no `+` or `!`) to open **Needs you**. It counts the whole VIP queue, including sessions with unread briefs unless you're sharing your screen. Press Esc or **Return to the studio** to expand the window.
 
 ## Boards
 
-| Board | Where | Shows |
-| --- | --- | --- |
-| Lobby board | Top of the screen, always visible | The summary row: the number of sessions that need you (approval or input wait, failed turn, lost, a scheduled run that never came; the same number as the tray icon and the queue badge), the only accented number, with quiet counts of working, resting, waiting-room (only opened, gone quiet, or a scheduled task before its run; owner, 2026-11-01: 전체 = 작업 중 + 쉬는 중 + 대기실 + those in the office waiting for you) and running long sessions beside it; subscription quota bars per service (usage, time to reset), today's cost, a ticker of notifications |
-| Room whiteboard | Wall of the office | The session list now lives beside the scene; what a wall board shows is decided with the UI |
-| Service cards (after v1) | Small equipment inside the office, not a separate room | Local LLM servers and loaded models, memory and GPU, agent process liveness; the same card as a character, opened the same way |
-| Timetable board | Rooms with scheduled work, such as the classroom | Next run, last result, and missed runs of scheduled tasks |
+The summary bar shows Needs you, Working, Resting, Lounge and Long turns. Long turns are also working sessions. A missed task can appear under both Needs you and Lounge. Use **All** for the number of sessions in the office.
 
-In v1 the lobby board shows the Codex quota only. The Claude quota bar drawn in the mockup is excluded because no collection method is verified; see [usage-and-cost.md](usage-and-cost.md). The server-room board comes after v1.
+The [Usage](usage-and-cost.md) chips show the highest observed Codex subscription percentage used and today's local token count when available. A `≥` marks an incomplete count. Open Usage for the individual windows and reset countdowns. Claude Code contributes token counts. A local source for Claude limits that avoids credential prompts remains unverified.
 
-## Board principles
+The straight rear wall faces you. Six groups have nine independent buttons. **Mini desk** comes before the lighting button. Tab moves from lighting to **Full view** and then through the nine wall buttons, starting at the VIP sign. The sconces share the lighting button's action. The angled right wall holds decorations and the exit.
 
-- **Fixed row order**: the rows of the list's All tab are ordered by session start time and do not move when state changes. Only the rows of sessions that need you get an accent color.
-- **Markers readable from a distance**: the icon and text of a needs-you marker (the amber "!", failed, lost) keep a minimum on-screen size independent of the room zoom, so they read on a tablet across the desk; the value is set with the UI. A lost session has no floor marker, because its character has already left; its accented row in the list and the queue carry it. The ready marker (a small check above a top-level character after a finished turn, until the next prompt) is quiet. So is the long marker, a neutral blue clock above a top-level character whose current turn has run longer than `states.long_turn_min` minutes (default 20; 0 turns it off). Neither is notified or counted with needs-you; the summary row shows them only as quiet counts.
-- **Linked both ways**: selecting a character highlights its row in the list; selecting a row outlines the character. Double-clicking a row opens the session ([click-panel-and-controls.md](click-panel-and-controls.md)).
-- **Work seats**: a working session holds a work seat in its project's area for the whole turn; waiting, failed and quiet characters stay where they are. Characters stay in place most of the time, which reduces overlap. The seat count and what happens when seats run out are still open; the list always holds everyone.
-- **Board positions come from the room pack**: the Tiled object layer marks `board` areas. Text on a board is drawn by the engine with a crisp font, not as pixel sprites, so it stays readable when zoomed. See [packs.md](packs.md).
-- **Every number carries its measurement time**: stale values are dimmed rather than removed (the same philosophy as the `unknown` state).
-- **Mini mode**: the menu-bar mini window shows only the lobby board, so quota and the needs-you count are visible without opening the game screen.
+The three boards and a single clock stay grouped together as the office widens. The trophy cabinet stands on the floor below the monthly board and the quota console below the schedule. Opening the lounge leaves room for shelves directly above the pantry counter. The café mat surrounds the first table, stools and lamp and extends only when more seating appears.
 
-## Looking at one session
+| Group | What to look for |
+| --- | --- |
+| VIP sign and inbox | The sign shows `VIP` when clear and just the number when someone needs you. Both buttons clear search, open **Needs you** (`#tab-needs`) and focus its first entry, or the tab itself when empty. The number counts each session with an attention entry or unread brief once, even with multiple notes or a simultaneous wait. With `screen_share_mode` on, only attention entries count. |
+| Monthly flow whiteboard | The canvas paints the heading, metric, daily bars and any stamps once. The transparent `#wall-board` button carries a clipped text summary for accessibility. Select it for month and quarter records in `#board-dialog`. |
+| MCP, channels and services whiteboard | Up to four rows show errors first, then warnings, active channels and a combined idle count as space permits. The warning chip counts all alerts. Open `#mcp-dialog` for hook delivery, [observed servers](events.md#channels), [connectors](click-panel-and-controls.md#remote-connectors) and background services. Local connector revocation is immediate. Available service actions require confirmation. |
+| Schedule corkboard and wall clock | The pinned card fits below the left sticky note and to the left of the other two. It shows the next known run, active tasks and warnings. The clock shows device time. Either button opens `#schedule-dialog` with sources and tasks, including missed or unconfirmed runs. Before any source reports, it suggests checking the agent scheduler and reconnecting. A separate message tells you when there are no tasks. |
+| Two-tier trophy cabinet | The upper showcase (`#wall-trophy-upper`) opens the monthly archive in `#archive-dialog`. The lower drawers (`#wall-archive-drawers`) open and focus **Home** (`#tab-home`). At least one CSS pixel separates the two buttons. |
+| Wooden usage and quota console | The console uses fresh readings when available. Within that group, reached limits take priority, then the highest usage percentage. The bar stays sage green (`#bdeda9`) through **80%** and turns amber (`#ffba4d`) above 80% or when a limit is reached. The comparison uses the unrounded value. The side panel's warning starts at 80%. Stale readings dim and show their measurement time. With no windows, the console shows 30 days of tokens or a dash. Open **Usage** (`#usage-status`) even when empty for guidance on recording a turn. |
 
-Pointing at a character or a row opens a small read-only card after a short delay: name tag, state, elapsed time, last signal. Keyboard focus shows the same card. A click or Enter pins it as the detail panel beside the scene; on a phone a tap opens it as a bottom sheet. A character being looked at stops moving, new events never change which session an open card shows, and pointing never runs a command. The panel is described in [click-panel-and-controls.md](click-panel-and-controls.md).
-
-## The marker of a colleague that needs you
-
-The marker over a colleague that needs you carries its name: "! api · 승인 대기", the same name as its row in the list (on a phone, the short marker, the project and the agent: "! api · Claude Code"). The longer it waits, the stronger it gets — colour and size only, never motion: from `scene.needs_you_marker.stronger_after_min` (5 minutes) it is filled and says how long ("· 6분"), from `strongest_after_min` (15 minutes) it is at its deepest; `null` turns a stage off. While anyone needs you, the office's edge holds a still, warm light, so the count reaches the corner of the eye even with the list closed. `labels.show` chooses whose name tags show without pointing: `needs-you` (default), `everyone`, or `on-hover`.
-
-The colleague itself holds a paw up beside its cheek while it waits (lowered while it walks) and stands in a still, warm light: an amber glow behind its head and a pale rim around it. Neither moves; `scene.needs_you_glow: false` turns the light off.
+In normal and **Full view**, press Tab to move between the outlined buttons and Enter or Space to activate one. Esc closes the top dialog first and returns focus to its button. Opening a list or **Usage** restores the side panel. Wall buttons stay hidden while the room changes size. The read-only viewer omits the monthly board, upper showcase, quota console and all management actions. The summary bar still counts attention signals independently of briefs.
 
 ## Head labels
 
-Choose a display level, then switch individual items on or off.
+A colleague working normally has no overhead pill. A brief can add a small folded note even on a quiet desk. The same symbols and colors identify status on the character and in the list.
 
-| Level | Shown above the head |
-| --- | --- |
-| Minimal | Name tag (nickname or project) |
-| Default | Name tag + state icon and short text (for example "waiting for approval") |
-| Detailed | Default + user description + current tool or waiting target + elapsed time |
+| Symbol | Color | Meaning |
+| --- | --- | --- |
+| `!` | Warm amber | Waiting for approval or input. A raised paw asks for help. |
+| `✕` | Soft coral | Turn failed or session ended mid-turn. A colleague checking an error has a puzzled face and a lowered paw. After a lost session leaves, its row still carries the warning. |
+| `?` | Slate | No signal or a missed scheduled run. Only the missed run enters Needs you. |
+| `◷` | Blue | Long turn. A sweat bubble at least 24 CSS pixels high keeps the clock visible as the room zooms out. The list shows elapsed time. |
+| `◷ HH:MM` | Sage | A scheduled task or its waiting thread shows the next run time. |
+| `✓` | Sage | A small chip marks a finished turn. An ordinary idle session without a finished turn has no check. |
 
-- **Items**: nickname, user description, project, state text, current tool or waiting target, elapsed time, tokens.
-- **Setting scope**: global default → per agent kind → per room → per individual, each level overriding the previous.
-- **User description**: one line per session or scheduled task (for example "sort tax receipts"). Edited in the click panel or the control tab, bound to the session ID or scheduled-task name so it survives the next run. See [storage.md](storage.md).
-- **Overlap**: overlapping labels stack vertically. If there is still not enough room, lower-priority labels collapse to the name tag only. `waiting_user` and `error` labels are always expanded. Hovering expands a collapsed label; labels are dimmed while the character is moving.
-- **Length**: one line, maximum length from settings (default 24 characters). Longer text is truncated with an ellipsis; the full text is on the board or in the panel.
-- **Screen-share mode**: when on, hides user description, tool target, and project name, leaving only nickname and state. Labels never contain conversation content in any mode.
+Above 780px a named attention pill reads, for example, **! Codex · api · Waiting for approval**. The name matches the row. If a full pill cannot fit near its colleague, that pill keeps the symbol and shortens the name, hiding the agent and status. With more than six in-office sessions, all desktop pills use this compact form. Phones show the project and agent and can shorten them to fit. Brief counts and elapsed waits stay visible. The list and preview retain the status text.
+
+The office measures badges in CSS pixels. It tries a named pill above or beside the head, first at full width and then shortened, before using space below the face. A short tether limits movement in both directions. A sweat bubble can move at most 68px from its anchor. A badge that cannot fit nearby hides until space returns. Badges avoid the displays, including the VIP sign and inbox, but can cover the shelf or sconces. Moving a badge leaves the character's click target in place.
+
+The camera reserves space for the header and the measured height of the bottom legend (`.room-footer`). On a 390 × 844 phone the office top bar controls stay on one line and the legend can wrap. The wooden base of the studio stays above it with a visible gap, and the badges stay clear of the footer as the lounge opens or folds.
+
+### Attention and timing
+
+A wait or error grows more prominent without blinking. The second stage normally starts at five minutes and adds the elapsed time. The third starts at 15 minutes. Set `scene.needs_you_marker.stronger_after_min` or `scene.needs_you_marker.strongest_after_min` to `null` to disable that stage. A warm edge around the office indicates an active queue. Set `scene.needs_you_glow` to `false` to turn off the light around individual colleagues.
+
+The long-turn threshold is `states.long_turn_min` (20 minutes by default, 0 to disable). Long and finished turns alone do not enter Needs you. The [notification settings](notifications.md) control notices separately.
+
+## Looking at one session
+
+Pointing at a character or row opens a small preview after a short delay. It shows the name, agent, status, current tool or waiting target and last signal. Focusing a character with the keyboard shows the same card. A click or Enter pins the session beside the scene. On a phone, tap to open a bottom sheet. Pointing never runs a command. Selecting a character highlights its row. Selecting a row highlights its character when visible. Use **Open session** in the [detail panel](click-panel-and-controls.md#detail-panel) to continue in the original tool.
+
+### Briefs at a glance
+
+1. **Badge and row.** The one-line character badge (`.actor-badge`) and list row (`.worker-row`) show a folded note for one unread brief. A `+N` chip counts additional briefs, so three notes show `+2`. The badge never displays the message itself.
+2. **Hover preview.** A regular card is 224px wide. With a brief, `.preview-card.has-brief` widens to 280px where space permits. The note shows its headline or source and up to four lines of text, preserving line breaks. **Read more** signals clipped text. If the card cannot fit above or below the character, it moves to the side.
+3. **Read the stack.** Move onto the card and use `‹ 1 / N ›` to cycle through the notes without pinning the session. Click elsewhere on the card to pin the [full stack](click-panel-and-controls.md#detail-panel). While one session is pinned, hovering over another character or row still shows its preview. Only the selected session suppresses its own preview.
+
+In the detail panel, review unfamiliar HTTPS links before opening them. [Staged Dispatch](click-panel-and-controls.md#staged-dispatch) copies a draft for you to review and paste. Screen sharing clears the preview and its page index and hides note icons, counts and the detail stack. The [summary setting](data-access.md#local-excerpts) controls only excerpts from local logs. Explicit notes can appear with the setting off.
 
 ## Screen sizes
 
-The same UI serves three layouts; the remote ones arrive with server mode, after v1.
+The browser layout adapts to the available width. The read-only viewer uses the same session data at the configured [viewer detail level](events.md#viewer-listener-server-mode-off-by-default).
 
 | Layout | Where | Arrangement |
 | --- | --- | --- |
 | Desktop and landscape tablet | the app, a browser tab, a tablet standing beside the monitor ("the office window") | the lobby board's summary row on top, the office with the list beside it |
-| Portrait phone | a phone browser through the read-only viewer ([events.md](events.md)) | the summary row and the attention list on top, a small office below; details open as a bottom sheet that shows how to reach the session (the provider's session link when the adapter can obtain one, otherwise the machine and session with the resume command and tmux window to copy) rather than acting on it |
-| Mini (after v1) | the menu-bar mini window | the lobby board only |
+| Portrait phone | a phone browser through the read-only viewer ([events.md](events.md)) | The summary row and attention list sit above a small office. A bottom sheet identifies the computer and offers a resume command when available. Brief links and task folders stay on the computer. |
+| [Mini Desk Strip](#mini-desk-strip) | Desktop only | Up to five colleagues, the Needs you count, lighting and a button to return to the studio |
 
 Needs-you markers keep their minimum size in every layout. Keeping a tablet screen awake and web push on iOS are unverified.
 
 ## Accessibility
 
-State is never conveyed by color alone. Each state has an icon, a posture, and a short text that appear together on labels and boards.
+Status text and symbols distinguish the colors. The character button and list row announce the session name, identity code, agent, state and any visible brief count. The visual badge is hidden from screen readers to avoid repeating the same information.
 
 ## Language
 
-The screens speak Korean or English: the desktop window, the browser UI, the phone viewer, and the desktop app's tray menu, notifications and dialogs. Each device can choose its own in the menu at the end of the top bar (remembered in that browser); otherwise every screen follows `ui.language` in `config.json` (`auto`, `ko` or `en`; applied when the daemon starts), and `auto` follows the device's own languages: Korean when it prefers Korean, English otherwise. The tray menu and notifications follow `ui.language` only. Times use the 24-hour clock in both languages.
+The desktop window, browser UI and phone viewer offer Korean and English. The language menu in the top bar saves a choice for this browser. Without a local choice, the screen uses `ui.language` in `config.json` (`auto`, `ko` or `en`). The daemon loads that setting at startup. With `auto`, devices that prefer Korean use Korean and the others use English. The tray menu and notifications follow `ui.language` only. Times use the 24-hour clock in both languages.
 
 ## Settings
 
-Label level, per-item switches, scope overrides, maximum label length, and screen-share mode live in the Settings sub-tab ([control-tab.md](control-tab.md)). The authoritative file format is [../schemas/config.schema.json](../schemas/config.schema.json).
+Use `labels.show` to choose which names appear without pointing. The default `needs-you` includes names on attention markers. Choose `everyone` for all name tags or `on-hover` to reveal names on hover, focus or selection. These choices leave calm working sessions free of status pills. The [configuration schema](../schemas/config.schema.json) also defines label levels and overrides for future use. See [privacy settings](privacy-security.md) for screen sharing.

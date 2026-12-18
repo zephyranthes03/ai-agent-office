@@ -7,7 +7,8 @@
 // decides which session to open and when an open must wait.
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { descriptors } from "@agent-office/adapters";
+import { allDescriptors } from "@agent-office/adapters";
+import { briefUrlTarget, validateBriefUrl } from "@agent-office/core";
 import { ITERM_UUID, shellQuote } from "@agent-office/platform";
 import type { Desktop, TerminalApp } from "@agent-office/platform";
 import type { Launcher, Snapshot, Snapshots } from "@agent-office/core";
@@ -31,7 +32,7 @@ export type Attempt =
   | { means: "terminal_tab" }
   /** The window of a VS Code-like editor that has the session's folder open. */
   | { means: "editor_window"; cwd: string }
-  | { means: "app" }
+  | { means: "app"; bundle?: string }
   | { means: "link"; url: string }
   | { means: "resume"; app: TerminalApp; cwd: string; argv: string[] };
 
@@ -39,11 +40,16 @@ export type Attempt =
 export type OpenResult = { means: Attempt["means"] | null; reason: "unsupported" | "ssh" | "not_found" | null; command: string | null };
 
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const COMPANION_BUNDLES = new Map([
+  ["claude-duet", "/Applications/Claude Duet.app"],
+  ["dots", "/Applications/ChatGPT.app"],
+  ["muse", "/Applications/Muse.app"],
+]);
 
 type OpenDescriptor = { open: readonly string[]; open_cli?: { command: string; args: readonly string[] } };
 
 function descriptorOf(agent: string): OpenDescriptor | null {
-  return Object.hasOwn(descriptors, agent) ? (descriptors[agent as keyof typeof descriptors] as OpenDescriptor) : null;
+  return Object.hasOwn(allDescriptors, agent) ? allDescriptors[agent as keyof typeof allDescriptors] : null;
 }
 
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -73,7 +79,8 @@ export function planOpen(facts: OpenFacts): Attempt[] {
   const attempts: Attempt[] = [];
   if (facts.active && descriptor.open.includes("focus_window") && terminal["ssh"] !== true) {
     // The conversation itself in its app, before the app alone.
-    if (facts.link) attempts.push({ means: "link", url: facts.link });
+    const link = validateBriefUrl(facts.link);
+    if (link) attempts.push({ means: "link", url: link });
     const tmux = text(terminal["TMUX"]);
     const pane = text(terminal["TMUX_PANE"]);
     if (tmux !== null && pane !== null) attempts.push({ means: "tmux", tmux, pane });
@@ -85,6 +92,10 @@ export function planOpen(facts: OpenFacts): Attempt[] {
     if (facts.pid !== null && text(terminal["VSCODE_PID"]) !== null && cwd !== null) attempts.push({ means: "editor_window", cwd });
     if (facts.pid !== null) attempts.push({ means: "app" });
   }
+  // Report-only assistants have neither a process binding nor terminal facts. Only fixed bundles
+  // are eligible, never an app path provided by an event.
+  const bundle = COMPANION_BUNDLES.get(facts.agent);
+  if (bundle && facts.pid === null && facts.terminal === null && descriptor.open.includes("focus_window")) attempts.push({ means: "app", bundle });
   // A session whose process is gone is opened again; a running one never is (two copies would conflict).
   const argv = resumeArgv(facts);
   if (!facts.active && descriptor.open.includes("cli") && terminal["ssh"] !== true && argv !== null && cwd !== null) {
@@ -114,7 +125,7 @@ const isDirectory = (path: string): boolean => {
 };
 
 /** Tries the plan until one means works. */
-export async function openSession(facts: OpenFacts, desktop: Desktop): Promise<OpenResult> {
+export async function openSession(facts: OpenFacts, desktop: Desktop, installed: (bundle: string) => boolean = isDirectory): Promise<OpenResult> {
   const ssh = facts.terminal?.["ssh"] === true;
   const fallback = (reason: OpenResult["reason"]): OpenResult => ({ means: null, reason, command: facts.active && !ssh ? null : manualCommand(facts) });
   if (ssh) return fallback("ssh");
@@ -134,7 +145,8 @@ export async function openSession(facts: OpenFacts, desktop: Desktop): Promise<O
       const app = facts.pid === null ? null : desktop.appOf(facts.pid);
       ok = app !== null && isDirectory(attempt.cwd) && (await desktop.focusEditorFolder(app, attempt.cwd));
     } else if (attempt.means === "app") {
-      const app = facts.pid === null ? null : desktop.appOf(facts.pid);
+      const app = attempt.bundle ?? (facts.pid === null ? null : desktop.appOf(facts.pid));
+      if (attempt.bundle && !installed(attempt.bundle)) continue;
       ok = app !== null && (await desktop.activateApp(app));
     } else ok = isDirectory(attempt.cwd) && (await desktop.openTerminal(attempt.app, attempt.cwd, attempt.argv));
     if (ok) return { means: attempt.means, reason: null, command: null };
@@ -162,6 +174,11 @@ export type OpenerDeps = {
   isInternal: (id: string) => boolean;
   /** The agent's own app link to a conversation (app-links.ts); it may throw when the app's records cannot be read. */
   appLink: (agent: string, launcher: Launcher | null, session: string) => string | null;
+  allowedUrlSchemes?: readonly string[];
+  trustedOpenHosts?: () => readonly string[];
+  screenShare?: () => boolean;
+  /** Explicit links belong to the requested session, even when the terminal belongs to a parent. */
+  briefLink?: (session: string, briefId?: string) => string | null;
   desktop: Desktop;
   now: () => number;
   log: (line: string) => void;
@@ -183,7 +200,7 @@ export class SessionOpener {
   }
 
   /** "unknown": no such session; "busy": an open of it still runs, or it was resumed just now. */
-  async open(id: string): Promise<OpenResult | "unknown" | "busy"> {
+  async open(id: string, briefId?: string): Promise<OpenResult | "unknown" | "busy"> {
     const { now, log } = this.deps;
     const top = topSession(this.deps.snapshots(), id);
     if (top === undefined) return "unknown";
@@ -194,6 +211,14 @@ export class SessionOpener {
     this.opening.add(top.session);
     try {
       const info = this.deps.infoOf(top.session);
+      const { desktop } = this.deps;
+      if (desktop.supported && info?.terminal?.["ssh"] !== true && !this.deps.screenShare?.()) {
+        const target = briefUrlTarget(this.deps.briefLink?.(id, briefId), this.deps.trustedOpenHosts?.() ?? [], this.deps.allowedUrlSchemes);
+        // A request without a brief ID (including a notification click) has no domain confirmation.
+        if (target && (target.trusted || briefId !== undefined) && await desktop.openLink(target.url, this.deps.allowedUrlSchemes)) {
+          return { means: "link", reason: null, command: null };
+        }
+      }
       const known = info?.pidConfidence === "exact" || info?.pidConfidence === "ancestor";
       const active = top.lifecycle === "active";
       let link: string | null = null;

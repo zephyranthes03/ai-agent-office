@@ -21,6 +21,7 @@ export const originLabel = (origin: string) => (origin === "unknown" ? unknown()
 
 /** The zone clock times are shown in (the daemon's usage.timezone); null means this device's. */
 let clockZone: string | null = null;
+export const currentClockZone = (): string | null => clockZone;
 export function setClockZone(zone: string | null): void {
   if (zone === null) {
     clockZone = null;
@@ -173,14 +174,23 @@ export function toolLine(view: SessionView): { label: string; value: string } {
   return { label: words.currentTool, value: target ?? words.none };
 }
 
+// One mapping for the scene, list and cards. A missed run is still on the needs-you list.
+const attentionMarks = {
+  approval: { symbol: "!", tone: "needs" },
+  input: { symbol: "!", tone: "needs" },
+  error: { symbol: "✕", tone: "error" },
+  lost: { symbol: "✕", tone: "error" },
+  schedule_missed: { symbol: "?", tone: "unknown" },
+} as const satisfies Record<NeedsYouSignal, { symbol: string; tone: string }>;
+
 /** The small text on a character's marker; empty for a marker that is only a symbol. */
 export function markerText(marker: Marker, now: number): { symbol: string; text: string } | null {
   if (marker === null) return null;
   switch (marker.kind) {
     case "needs":
-      return { symbol: "!", text: signalLabel(marker.signal) };
+      return { symbol: attentionMarks[marker.signal].symbol, text: signalLabel(marker.signal) };
     case "unknown":
-      return { symbol: "?", text: "" };
+      return { symbol: "?", text: stateLabel("unknown") };
     case "long":
       return { symbol: "◷", text: forHow(marker.since, now) };
     case "ready":
@@ -213,8 +223,8 @@ export type SceneTag = { symbol: string; text: string; loud: boolean; name: stri
 const LOUD: readonly string[] = ["needs", "unknown", "long"];
 
 /**
- * The marker over a character in the scene: its symbol and text, whether the scene shows it (needs
- * you, quiet and long do; the list carries the others), and for a session that needs you how strongly
+ * The marker over a character in the scene: its symbol and text, whether it calls for attention
+ * (ready gets a quiet check of its own), and for a session that needs you how strongly
  * it speaks, how long it has waited from the second stage on, and its name, project and agent
  * unless names show only on pointing.
  */
@@ -222,17 +232,16 @@ export function sceneTag(view: SessionView, now: number, show: LabelsShow, marke
   const mark = markerText(view.marker, now);
   if (mark === null || view.marker === null) return null;
   const loud = LOUD.includes(view.marker.kind);
-  if (view.marker.kind !== "needs" || view.needs === null) return { ...mark, loud, name: null, project: null, agent: null, stage: null, waited: null };
-  const stage = needsStage(view.needs.since, now, marker);
-  const named = show !== "on-hover";
-  return { ...mark, loud, name: named ? view.name : null, project: named ? (view.event.project ?? view.name) : null, agent: named ? view.agentName : null, stage, waited: stage > 1 ? forHow(view.needs.since, now) : null };
+  const stage = view.needs ? needsStage(view.needs.since, now, marker) : null;
+  const named = show !== "on-hover" && (view.marker.kind === "needs" || view.marker.kind === "unknown");
+  return { ...mark, loud, name: named ? view.name : null, project: named ? (view.event.project ?? view.name) : null,
+    agent: named ? view.agentName : null, stage, waited: view.needs && stage !== 1 ? forHow(view.needs.since, now) : null };
 }
 
-/** The status key used by the stylesheet: needs, long, unknown or calm. */
-export function tone(view: SessionView): "needs" | "long" | "unknown" | "calm" {
-  if (view.needs !== null) return "needs";
-  if (view.event.state === "unknown") return "unknown";
-  if (view.long !== null) return "long";
+/** The stylesheet follows the same priority as the displayed marker. */
+export function tone(view: SessionView): "needs" | "error" | "long" | "unknown" | "calm" {
+  if (view.marker?.kind === "needs") return attentionMarks[view.marker.signal].tone;
+  if (view.marker?.kind === "unknown" || view.marker?.kind === "long") return view.marker.kind;
   return "calm";
 }
 

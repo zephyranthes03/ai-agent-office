@@ -1,6 +1,6 @@
 // What the daemon's stream and its GET routes carry besides sessions (events.ts): the attention list,
 // the owner's notes, the scheduled tasks, the lifecycle controls, the warnings, a notification and
-// the owner's settings for the screens. Types only, written once: the daemon builds these shapes and
+// the channels and the owner's settings for the screens. The daemon builds these shapes and
 // the screens read them. A screen may be talking to an older daemon that leaves fields out; it says
 // which ones where it reads them.
 
@@ -108,8 +108,17 @@ export type NotificationSound = "chime" | "animal" | "off";
 export type LabelsShow = "needs-you" | "everyone" | "on-hover";
 /** Minutes after which a needs-you marker grows stronger, and strongest; null never. */
 export type NeedsYouMarker = { stronger_after_min: number | null; strongest_after_min: number | null };
+export type SpaceRule = Partial<Record<"cwd" | "project" | "task_name" | "keywords", string[]>>;
+export type Spaces = { default: string; rules: Record<string, SpaceRule> };
+
 /** What the screens need of the owner's settings, sent when a stream opens. */
 export type SceneSettings = {
+  spaces?: Spaces;
+  trusted_open_hosts?: string[];
+  allowed_url_schemes?: string[];
+  agent_names?: Record<string, string>;
+  screen_share_mode?: boolean;
+  show_briefs?: boolean;
   wander_after_s: number;
   away_after_min: number;
   cast: "per-session" | "per-agent" | "per-project";
@@ -124,8 +133,9 @@ export type SceneSettings = {
   notifications_ready: boolean;
 };
 
-/** Fields the owner or local UI can change through PATCH /v1/settings. */
-export type SettingsPatch = {
+/** The fields shared by the local settings dialog and PATCH /v1/settings. */
+type DialogSettingsPatch = {
+  show_briefs?: boolean;
   language?: UiLanguage;
   cast?: SceneSettings["cast"];
   notification_sound?: NotificationSound;
@@ -136,7 +146,31 @@ export type SettingsPatch = {
   away_after_min?: number;
 };
 
-/** One local day's tokens and estimated cost for an agent, project and model (`GET /v1/usage`). */
+/** Existing dialogs derive their required controls from the common keys. A dialog
+ * with the briefs toggle can use SettingsPatch<"dialog">. Only the API sets sharing. */
+type SettingsPatches = {
+  "legacy-dialog": Omit<DialogSettingsPatch, "show_briefs">;
+  dialog: DialogSettingsPatch;
+  api: DialogSettingsPatch & { screen_share_mode?: boolean; trusted_open_hosts?: string[] };
+};
+export type McpConnectorListing = { id: string; name: string; agent: string; created_at: string; last_seen_at: string | null };
+export type ViewerDetail = "status" | "targets" | "full";
+export type McpServerActivity = {
+  server: string;
+  last_seen_at: string;
+  active_sessions: number;
+  last_failed_at: string | null;
+  /** A start alone cannot clear a previous error. */
+  last_succeeded_at?: string | null;
+  failure_count: number;
+  agents: string[];
+};
+export type ChannelsStatus = { mcp_servers: McpServerActivity[]; connectors: McpConnectorListing[] };
+/** Initial state for screens connected to a daemon without the channels event. */
+export const NO_CHANNELS: ChannelsStatus = { mcp_servers: [], connectors: [] };
+export type SettingsPatch<Source extends keyof SettingsPatches = keyof SettingsPatches> = SettingsPatches[Source];
+
+/** One local day's tokens for an agent, project and model. Codex includes cached input in `in`. */
 export type UsageDay = {
   day: string;
   agent: string;
@@ -148,6 +182,7 @@ export type UsageDay = {
   cache_write_in: number;
   reasoning_out: number;
   complete: boolean;
+  /** Legacy wire field. New daemons always send null. */
   estimated_cost_usd: number | null;
 };
 export type PricingInfo = { version: string; source: "bundled" | "custom" };
@@ -155,6 +190,7 @@ export type UsageResponse = {
   tz: string;
   day_starts_at: string;
   days: UsageDay[];
+  /** Legacy wire field. New daemons always send null. */
   pricing: PricingInfo | null;
 };
 

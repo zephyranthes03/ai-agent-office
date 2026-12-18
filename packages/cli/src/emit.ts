@@ -1,17 +1,36 @@
 // `agent-office emit`: a script or cron job reports its own state as a standard event. The event goes
 // to the daemon like a hook's envelope (the daemon proves it holds the token first); when the daemon
 // is not running it waits in spool/events.jsonl and the daemon takes it on its next drain.
-import { ORIGINS, STATES, WAIT_REASONS } from "@agent-office/core";
+import { AGENT_SLUG, ORIGINS, sanitizeBrief, STATES, validateBriefUrl, WAIT_REASONS } from "@agent-office/core";
 import { deliverFresh, findDaemon, officeHome, spoolLine } from "./transport.ts";
 
-const AGENT = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const OUTCOMES = ["completed", "failed", "interrupted", "cancelled"];
 const POST_MS = 2000;
 
 export const EMIT_USAGE =
-  "agent-office emit --agent <slug> --session <id> --state <state> [--detail <text>] [--ttl <seconds>] [--outcome <outcome>] [--reason <reason> [--target <text>]] [--parent <id>] [--origin <origin>] [--cwd <dir>] [--project <name>] [--ended]";
+  "agent-office emit --agent <slug> --session <id> --state <state> [--detail <text>] [--ttl <seconds>] [--outcome <outcome>] [--reason <reason> [--target <text>]] [--parent <id>] [--origin <origin>] [--cwd <dir>] [--project <name>] [--ended] " +
+  "[--brief <text> [--headline <text>] [--open-url <url>] [--task-prompt <text> [--task-cwd <dir>] [--task-agent <slug>]]]";
 
-const VALUED = new Set(["--agent", "--session", "--state", "--detail", "--ttl", "--outcome", "--reason", "--target", "--parent", "--origin", "--cwd", "--project"]);
+const BRIEF_FLAGS = ["--brief", "--headline", "--open-url", "--task-prompt", "--task-cwd", "--task-agent"];
+const VALUED = new Set(["--agent", "--session", "--state", "--detail", "--ttl", "--outcome", "--reason", "--target", "--parent", "--origin", "--cwd", "--project", ...BRIEF_FLAGS]);
+
+/** Apply the same content rules before any text can reach the offline spool. */
+function emitBrief(values: Map<string, string>) {
+  const text = values.get("--brief");
+  if (text === undefined) return { problem: "brief options require --brief" };
+  const agent = values.get("--task-agent") ?? null;
+  const cwd = values.get("--task-cwd") ?? null;
+  const prompt = values.get("--task-prompt");
+  if (agent !== null && !AGENT_SLUG.test(agent)) return { problem: "--task-agent needs an agent slug" };
+  if (prompt === undefined && (agent !== null || cwd !== null)) return { problem: "task options require --task-prompt" };
+  const open_url = values.get("--open-url") ?? null;
+  if (open_url !== null && !validateBriefUrl(open_url)) return { problem: "--open-url needs a valid HTTPS or agent link" };
+  const brief = sanitizeBrief({
+    text, headline: values.get("--headline") ?? null, open_url,
+    task: prompt === undefined ? null : { agent, cwd, prompt },
+  });
+  return brief === null ? { problem: "invalid --brief or task metadata" } : { brief };
+}
 
 /** The standard event for these arguments, or the reason they do not make one. */
 export function emitEvent(args: string[], now: Date): { event: Record<string, unknown> } | { problem: string } {
@@ -26,10 +45,15 @@ export function emitEvent(args: string[], now: Date): { event: Record<string, un
   const agent = values.get("--agent");
   const session = values.get("--session");
   const state = values.get("--state");
-  if (agent === undefined || !AGENT.test(agent)) return { problem: "--agent needs a slug: lowercase letters, digits and -, at most 64" };
+  if (agent === undefined || !AGENT_SLUG.test(agent)) return { problem: "--agent needs a slug: lowercase letters, digits and -, at most 64" };
   if (session === undefined || session === "" || session.length > 256) return { problem: "--session needs an id of 1 to 256 characters" };
   if (state === undefined || !(STATES as readonly string[]).includes(state)) return { problem: `--state needs one of ${STATES.join(", ")}` };
   const event: Record<string, unknown> = { schema_version: 1, agent, session, state, ts: now.toISOString() };
+  if (BRIEF_FLAGS.some((flag) => values.has(flag))) {
+    const result = emitBrief(values);
+    if ("problem" in result) return { problem: result.problem };
+    event["brief"] = result.brief;
+  }
   const detail = values.get("--detail");
   if (detail !== undefined) event["detail"] = detail;
   const ttl = values.get("--ttl");

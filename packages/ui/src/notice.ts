@@ -15,7 +15,7 @@ import type { Species } from "./model.ts";
 export type { Notice };
 
 export function noticeText(n: Notice, species: Species | null = null): { title: string; body: string } {
-  const agent = AGENT_NAMES[n.agent] ?? n.agent;
+  const agent = Object.hasOwn(AGENT_NAMES, n.agent) ? AGENT_NAMES[n.agent]! : n.agent;
   const words = t().desktop;
   const what = n.signal === "ready" ? words.finishedTurn : signalLabel(n.signal);
   const title = `${what} · ${n.title ?? agent}`;

@@ -2,6 +2,7 @@
 // Codex's hooks.json share the shape { hooks: { <Event>: [ { matcher?, hooks: [handler, ...] } ] } }.
 // Pure: parsed JSON in, new JSON out. Nothing that is not ours is changed, reordered or removed;
 // ours are recognised by the program their command runs (a base name of agent-office-hook).
+import { sha256 } from "./sha256.ts";
 
 /** One handler for one event: what the installer adds, or what it found and removes. */
 export type HookEntry = { event: string; handler: Record<string, unknown> };
@@ -14,15 +15,14 @@ type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
 const baseName = (path: string): string => path.split(/[\\/]/).pop() ?? "";
 
-/** The program part of a shell command string: its first token, without the quotes around it. */
-function programOf(command: string): string {
-  const trimmed = command.trim();
-  const quote = trimmed[0];
-  if (quote === '"' || quote === "'") {
-    const end = trimmed.indexOf(quote, 1);
-    return end < 0 ? "" : trimmed.slice(1, end);
-  }
-  return trimmed.split(/\s/)[0] ?? "";
+/** Only a standalone program and simple arguments. Never guess at escapes or shell expressions. */
+function programOf(command: string): string | null {
+  const token = /^[ \t]*(?:"([^"]+)"|'([^']+)'|([^ \t]+))(?=[ \t]|$)/.exec(command);
+  if (!token) return null;
+  const program = token[1] ?? token[2] ?? token[3]!;
+  // Quoting can protect spaces. A newline could introduce another command.
+  if (!/^[\p{L}\p{N} _./+-]+$/u.test(program) || !/^[ \tA-Za-z0-9_./+:=,@-]*$/.test(command.slice(token[0].length))) return null;
+  return program;
 }
 
 /**
@@ -33,7 +33,8 @@ function programOf(command: string): string {
 export function isOurHandler(handler: unknown): boolean {
   if (!isObject(handler) || typeof handler["command"] !== "string") return false;
   const command = handler["command"];
-  return OUR_PROGRAM.test(baseName(Array.isArray(handler["args"]) ? command.trim() : programOf(command)));
+  const program = Array.isArray(handler["args"]) ? command : programOf(command);
+  return program !== null && OUR_PROGRAM.test(baseName(program));
 }
 
 /** The settings' `hooks` object and its event arrays, or a problem when their shape is not the documented one. */
@@ -167,8 +168,15 @@ const REPORTER_MARKER = "// agent-office reporter, written by `agent-office inst
 const LAUNCHER_PLACEHOLDER = '"__AGENT_OFFICE_LAUNCHER__"';
 const RUNTIME_IMPORT = 'import { createReporter } from "../reporter-runtime.js";\n';
 
-/** Whether a file at the reporter's path is one we wrote: only those are replaced or removed. */
-export const isOurReporter = (text: string): boolean => text.startsWith(`${REPORTER_MARKER}\n`);
+const reporterHeader = (body: string): string => `${REPORTER_MARKER}\n// sha256: ${sha256(body)}\n`;
+
+/** Only intact, checksummed generations can be upgraded or removed. A marker alone (legacy)
+ * cannot distinguish an untouched file from a user's edit. This checksum is not a signature. */
+export function isOurReporter(text: string): boolean {
+  if (!text.startsWith(`${REPORTER_MARKER}\n`)) return false;
+  const start = text.indexOf("\n", REPORTER_MARKER.length + 1) + 1;
+  return start > 0 && text.slice(0, start) === reporterHeader(text.slice(start));
+}
 
 /**
  * The file the agent loads: the runtime and the agent's part as one module with no import of ours,
@@ -177,6 +185,7 @@ export const isOurReporter = (text: string): boolean => text.startsWith(`${REPOR
  */
 export function composeReporter(runtime: string, part: string, launcher: string): string {
   if (!runtime.includes(LAUNCHER_PLACEHOLDER) || !part.includes(RUNTIME_IMPORT)) throw new Error("reporter sources do not have the expected form");
-  const body = runtime.replace(LAUNCHER_PLACEHOLDER, () => JSON.stringify(launcher)).replace(/^export function createReporter/m, "function createReporter");
-  return `${REPORTER_MARKER}\n${body}\n${part.replace(RUNTIME_IMPORT, "")}`;
+  const shared = runtime.replace(LAUNCHER_PLACEHOLDER, () => JSON.stringify(launcher)).replace(/^export function createReporter/m, "function createReporter");
+  const body = `${shared}\n${part.replace(RUNTIME_IMPORT, "")}`;
+  return reporterHeader(body) + body;
 }

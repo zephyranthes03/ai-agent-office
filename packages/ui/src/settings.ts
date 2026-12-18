@@ -11,13 +11,13 @@ import type { LabelsShow, NeedsMarker } from "./format.ts";
 import { DEFAULT_CAST } from "./model.ts";
 import type { Cast } from "./model.ts";
 
-export type SceneChoices = { wanderAfterS: number; cast: Cast; benchBeforeS: number; restAfterS: number; labelsShow: LabelsShow; needsMarker: NeedsMarker; needsYouGlow: boolean };
+export type SceneChoices = { spaces?: Settings["spaces"]; wanderAfterS: number; cast: Cast; benchBeforeS: number; restAfterS: number; labelsShow: LabelsShow; needsMarker: NeedsMarker; needsYouGlow: boolean };
 const SHOWS: readonly LabelsShow[] = ["needs-you", "everyone", "on-hover"];
 const minutes = (value: number | null | undefined, current: number | null): number | null => (value === null ? null : value !== undefined && Number.isFinite(value) && value >= 0 ? value : current);
 
 /** The choices after a `settings` event, from the ones in use. */
 export function withSettings(current: SceneChoices, settings: Settings): SceneChoices {
-  const next: SceneChoices = { ...current, cast: { cast: settings.cast ?? DEFAULT_CAST.cast, species: settings.species ?? DEFAULT_CAST.species } };
+  const next: SceneChoices = { ...current, spaces: settings.spaces, cast: { cast: settings.cast ?? DEFAULT_CAST.cast, species: settings.species ?? DEFAULT_CAST.species } };
   if (Number.isFinite(settings.wander_after_s) && settings.wander_after_s >= 0) next.wanderAfterS = settings.wander_after_s;
   const schedule = settings.schedule;
   if (schedule !== undefined) {
@@ -32,12 +32,12 @@ export function withSettings(current: SceneChoices, settings: Settings): SceneCh
 }
 
 /** The settings the owner changes from the screen, named as PATCH /v1/settings names them. */
-export type OwnerSettings = Required<SettingsPatch>;
+export type OwnerSettings = Required<SettingsPatch<"dialog">>;
 export type OwnerKey = keyof OwnerSettings;
 /** In the order the settings dialog shows them. */
-export const OWNER_KEYS: readonly OwnerKey[] = ["language", "cast", "labels_show", "needs_you_glow", "notification_sound", "notifications_ready", "wander_after_s", "away_after_min"];
+export const OWNER_KEYS: readonly OwnerKey[] = ["language", "cast", "labels_show", "needs_you_glow", "notification_sound", "notifications_ready", "show_briefs", "wander_after_s", "away_after_min"];
 /** What the daemon uses for a setting config.json leaves out (packages/daemon/src/config.ts). */
-export const OWNER_DEFAULTS: Readonly<OwnerSettings> = { language: "auto", cast: "per-session", labels_show: "needs-you", needs_you_glow: true, notification_sound: "chime", notifications_ready: false, wander_after_s: 300, away_after_min: 30 };
+export const OWNER_DEFAULTS: Readonly<OwnerSettings> = { language: "auto", cast: "per-session", labels_show: "needs-you", needs_you_glow: true, notification_sound: "chime", notifications_ready: false, show_briefs: false, wander_after_s: 300, away_after_min: 30 };
 /** The values each choice may take (the daemon refuses any other). */
 export const OWNER_CHOICES = {
   language: ["auto", "ko", "en"] as readonly UiLanguage[],
@@ -64,6 +64,7 @@ export function ownerSettings(settings: Settings): Partial<OwnerSettings> {
   if (typeof settings.needs_you_glow === "boolean") sent.needs_you_glow = settings.needs_you_glow;
   if (oneOf(OWNER_CHOICES.notification_sound, settings.notification_sound)) sent.notification_sound = settings.notification_sound;
   if (typeof settings.notifications_ready === "boolean") sent.notifications_ready = settings.notifications_ready;
+  if (typeof settings.show_briefs === "boolean") sent.show_briefs = settings.show_briefs;
   if (timer(settings.wander_after_s)) sent.wander_after_s = settings.wander_after_s;
   if (timer(settings.away_after_min)) sent.away_after_min = settings.away_after_min;
   return sent;

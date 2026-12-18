@@ -1,4 +1,4 @@
-import { FAR_LIMBS } from "./anatomy.ts";
+import { FAR_LIMBS, NECKS } from "./anatomy.ts";
 import { SPECIES } from "./model.ts";
 import type { Species } from "./model.ts";
 import type { Arm, Character, Frame, Leg, Point, Rect, Sole } from "./rig-types.ts";
@@ -132,11 +132,24 @@ export function createRigShapes(characters: Record<Species, Character>) {
     e: Point;
     elbow: Point & {halfWidth:number};
   }>>;
-  const cupGrips=new Map<Species,Point>(SPECIES.map(name=>[name,handPixel(characters[name].source,characters[name].frames.farArm,name==="hedgehog"?.94:.84,name==="hedgehog"?1:.97)]));
+  // The studio cup turns all the way out, with the very end of the paw on the handle.
+  const fingertips = new Map<Species, Point>(SPECIES.map(name => {
+    const { f, w, h } = armShapes[name].farArm;
+    const p = handPixel(characters[name].source, f, .94, 1);
+    return [name, { x: (p.x - f.pivot.x) * w * (f.mirrorX ? -1 : 1), y: (p.y - f.pivot.y) * h }];
+  }));
+  const cupGrips = new Map<Species, Point>(SPECIES.map(name => {
+    const rig = characters[name];
+    return [name, handPixel(rig.source, rig.frames.farArm, .92, 1)];
+  }));
   function frontGeometry(name: Species) {
     const rig = characters[name], frame = characters[name].frontBody, r = frame.rect, h = rig.frontHeight || (name === "bird" ? 66 : 73), w = h * r.width / r.height, sole = frame.solidBounds ? (frame.solidBounds.y + frame.solidBounds.height - r.y) / r.height : 1, groundOffset = rig.frontGrounded ? h * (1 - sole) : 0;
     const feet = Object.fromEntries((["nearLeg", "farLeg"] as const).map((key, i) => { const p = characters[name].frontSoles[i]!; return [key, { x: -w / 2 + p.x * w / r.width, y: -h + groundOffset + p.y * h / r.height }]; }));
-    return { frame, r, w, h, groundOffset, feet: feet as Record<Leg, Point> };
+    const torso = rig.frames.torso;
+    const socket = (rig.joints.head.y - torso.pivot.y) * torso.suggestedWidth * torso.rect.height / torso.rect.width;
+    const neckY = (rig.frontGrounded ? -22 + socket : -h + 7) + NECKS[name].frontDrop;
+    const headHeight = rig.frontHeadWidth * rig.frontHead.height / rig.frontHead.width;
+    return { frame, r, w, h, groundOffset, feet: feet as Record<Leg, Point>, neckY, headHeight };
   }
   const frontShapes = Object.fromEntries(SPECIES.map(name => [name, frontGeometry(name)])) as Record<Species, ReturnType<typeof frontGeometry>>;
   const cupBody = new Path2D();
@@ -145,7 +158,7 @@ export function createRigShapes(characters: Record<Species, Character>) {
   const cupHandle = new Path2D();
   cupHandle.rect(-2, -2, 4, 4);
   cupHandle.addPath(cupBody);
-  return { silhouette, torsoShapes, armShapes, cupGrips, frontShapes, cupBody, cupHandle };
+  return { silhouette, torsoShapes, armShapes, cupGrips, fingertips, frontShapes, cupBody, cupHandle };
 }
 
 export type RigShapes = ReturnType<typeof createRigShapes>;

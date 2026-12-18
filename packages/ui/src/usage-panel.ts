@@ -1,12 +1,13 @@
-// The summary bar's limit and cost chips and the side panel's expandable usage section
+// The summary bar's limit and token chips and the side panel's expandable usage section
 // (`#usage-status`). Fetches `/v1/usage?days=30` and `/v1/limits` on the main screen (never on the
 // viewer) and renders scrollable lists that scale to any number of services, projects and models.
 import type { LimitsResponse, UsageResponse } from "@agent-office/core";
 import { currentToken, viewerMode } from "./client.ts";
+import type { Settings } from "./client.ts";
 import { byId, el } from "./dom.ts";
 import { t } from "./i18n/index.ts";
 import { readChoice, writeChoice } from "./prefs.ts";
-import { parseUsageGroup, parseUsagePeriod, usageView } from "./usage.ts";
+import { parseUsageGroup, parseUsagePeriod, quotaConsoleState, usageView } from "./usage.ts";
 import type { UsageGroup, UsagePeriod } from "./usage.ts";
 
 const PERIOD_KEY = "agent-office.usage-period";
@@ -14,40 +15,46 @@ const GROUP_KEY = "agent-office.usage-group";
 
 export type UsagePanelDeps = {
   now: () => number;
+  onChange?: (state: ReturnType<typeof quotaConsoleState>) => void;
   officeOnly: { isOn: () => boolean; set: (on: boolean, fullScreen: boolean) => void };
 };
 
-export function createUsagePanel({ now, officeOnly }: UsagePanelDeps) {
+export function createUsagePanel({ now, officeOnly, onChange }: UsagePanelDeps) {
   let usage: UsageResponse | null = null;
   let limits: LimitsResponse | null = null;
   let period: UsagePeriod = readChoice(PERIOD_KEY, "the usage period is not readable", 7, parseUsagePeriod);
   let group: UsageGroup = readChoice(GROUP_KEY, "the usage grouping is not readable", "agent", parseUsageGroup);
-  let loading = false;
+  let screenShare = false;
+  let generation = 0;
+  let loadingGeneration: number | null = null;
 
   function render(): void {
     const details = byId<HTMLDetailsElement>("usage-status");
     const limitBtn = byId<HTMLButtonElement>("summary-limits");
-    const costBtn = byId<HTMLButtonElement>("summary-cost");
+    const tokensBtn = byId<HTMLButtonElement>("summary-tokens");
     if (viewerMode) {
       details.hidden = true;
       limitBtn.hidden = true;
-      costBtn.hidden = true;
+      tokensBtn.hidden = true;
       return;
     }
-    const view = usageView(usage, limits, period, group, now());
-    details.hidden = !view.hasData;
+    const at = now();
+    const view = usageView(usage, limits, period, group, at);
+    onChange?.(quotaConsoleState(usage, limits, at));
+    details.hidden = !view.hasData && !details.open;
+    byId("usage-empty").hidden = view.hasData;
+    byId("usage-empty").textContent = view.hasData ? "" : t().usage.empty;
+    byId("usage-controls").hidden = !view.hasData;
     limitBtn.hidden = view.summaryLimit === null;
     if (view.summaryLimit !== null) {
       limitBtn.textContent = view.summaryLimit.text;
       limitBtn.dataset["warn"] = String(Boolean(view.summaryLimit.warn));
       limitBtn.dataset["stale"] = String(Boolean(view.summaryLimit.stale));
     }
-    costBtn.hidden = view.summaryCost === null;
-    if (view.summaryCost !== null) {
-      costBtn.textContent = view.summaryCost.text;
+    tokensBtn.hidden = view.summaryTokens === null;
+    if (view.summaryTokens !== null) {
+      tokensBtn.textContent = view.summaryTokens.text;
     }
-    if (!view.hasData) return;
-
     byId("usage-summary").textContent = view.panelSummary;
     const limitsBox = byId("usage-limits");
     limitsBox.hidden = view.limits.length === 0;
@@ -92,7 +99,7 @@ export function createUsagePanel({ now, officeOnly }: UsagePanelDeps) {
       button.setAttribute("aria-pressed", String(g === group));
     }
 
-    byId("usage-total").textContent = view.periodTotalText;
+    byId("usage-total").textContent = view.hasData ? view.periodTotalText : "";
     const rowsBox = byId("usage-rows");
     rowsBox.hidden = view.rows.length === 0;
     rowsBox.replaceChildren(
@@ -100,47 +107,58 @@ export function createUsagePanel({ now, officeOnly }: UsagePanelDeps) {
         const item = el("div", "usage-row");
         item.dataset["key"] = row.key;
         const head = el("div", "usage-row-head");
-        head.append(el("strong", "usage-row-name", row.label), el("span", "usage-row-cost", row.costText));
-        const sub = el("div", "usage-row-tokens", `${row.tokensText} · ${row.breakdownText}`);
+        head.append(el("strong", "usage-row-name", row.label), el("span", "usage-row-total", row.tokensText));
+        const sub = el("div", "usage-row-tokens", row.breakdownText);
         item.append(head, sub);
         return item;
       }),
     );
-    byId("usage-note").textContent = view.noteText;
+    const note = byId("usage-note");
+    note.hidden = view.noteText === null;
+    note.textContent = view.noteText;
   }
 
   async function load(): Promise<void> {
-    if (viewerMode || loading) return;
+    if (viewerMode || loadingGeneration === generation) return;
     const token = currentToken();
     if (token === null) return;
-    loading = true;
+    const requestGeneration = generation;
+    loadingGeneration = requestGeneration;
     try {
       const headers = { authorization: `Bearer ${token}` };
       const [uReply, lReply] = await Promise.all([
         fetch("/v1/usage?days=30", { headers, cache: "no-store" }),
         fetch("/v1/limits", { headers, cache: "no-store" }),
       ]);
-      if (uReply.ok) usage = (await uReply.json()) as UsageResponse;
-      if (lReply.ok) limits = (await lReply.json()) as LimitsResponse;
+      if (requestGeneration !== generation) return;
+      const nextUsage = uReply.ok ? (await uReply.json()) as UsageResponse : usage;
+      const nextLimits = lReply.ok ? (await lReply.json()) as LimitsResponse : limits;
+      // Settings can change while either response body is still being read.
+      if (requestGeneration !== generation) return;
+      usage = nextUsage;
+      limits = nextLimits;
       render();
     } catch (error) {
       console.warn("agent-office: usage unreachable", error);
     } finally {
-      loading = false;
+      if (loadingGeneration === requestGeneration) loadingGeneration = null;
     }
   }
 
-  function openPanel(): void {
+  function openUsagePanel(): void {
+    if (viewerMode) return;
     if (officeOnly.isOn()) officeOnly.set(false, false);
     const details = byId<HTMLDetailsElement>("usage-status");
     details.open = true;
+    render();
     details.scrollIntoView({ block: "nearest" });
+    byId("usage-summary").focus({ preventScroll: true });
     void load();
   }
 
   function wire(on: (target: EventTarget, type: string, listener: EventListener) => void): void {
-    on(byId("summary-limits"), "click", openPanel);
-    on(byId("summary-cost"), "click", openPanel);
+    on(byId("summary-limits"), "click", openUsagePanel);
+    on(byId("summary-tokens"), "click", openUsagePanel);
     on(byId("usage-status"), "toggle", () => {
       if (byId<HTMLDetailsElement>("usage-status").open) void load();
     });
@@ -162,8 +180,19 @@ export function createUsagePanel({ now, officeOnly }: UsagePanelDeps) {
 
   return {
     load,
+    openUsagePanel,
+    destroy() { generation++; },
     render,
     wire,
+    settings(settings: Settings): void {
+      const next = settings.screen_share_mode === true;
+      if (next === screenShare) return;
+      screenShare = next;
+      generation++;
+      usage = null;
+      render();
+      void load();
+    },
     /** Test/direct setter for usage and limits data. */
     setData(nextUsage: UsageResponse | null, nextLimits: LimitsResponse | null): void {
       usage = nextUsage;

@@ -1,5 +1,5 @@
 ---
-summary: One-page introduction to the project, its differentiators, the character model, and shared terminology.
+summary: An introduction to the office, session briefs, personal assistants, the character model and shared terminology.
 read_when: You are new to the repository, or you need the canonical meaning of a term used in other docs.
 ---
 
@@ -7,15 +7,14 @@ read_when: You are new to the repository, or you need the canonical meaning of a
 
 A local, open-source (MIT) tool that shows Claude Code, Codex, OpenCode and pi sessions as animal colleagues in an idle-game office. It also monitors OpenClaw and Hermes schedules and services, shows usage and quota, and notifies you when an agent needs you or finishes a turn.
 
-- **Game side**: the characters are round animal colleagues; a session is one character with its own species (eight animals; or one species per agent kind, a cat for Claude Code and an otter for Codex, with `scene.cast: per-agent`), and every session is in one office, with a list of every session beside it. A small board and a cabinet of monthly rewards hang on the office's side walls and open their records when clicked. Kinds of work become zones inside that office later, never separate rooms to switch between.
-- **Utility side**: who needs you (an approval or input wait, a failed turn, a session lost mid-turn) and who has finished and waits for the next instruction, how much subscription quota is left, and whether the local LLM server is alive, all at a glance. The screen is meant to be watched from the corner of the eye: the movement on the floor is background, and only those signals call you ([notifications.md](notifications.md)).
+- **Cozy Diorama v5 Bento Studio.** Each session appears as a round animal colleague. Assistants take priority on the raised VIP concierge deck. Solo projects share an **Open desk** and [Bento team rugs](spaces.md#team-desks) merge into eight-seat islands for larger teams. Colleagues can pass an envelope when delegating work or returning it.
+- **Attention and activity.** [Notifications](notifications.md) flag input and approval waits, failed or lost turns and missed runs. The summary bar shows who needs you, who is working or taking a break, and the latest available quota and token counts.
 - **Openness**: both the agent side (standard events) and the art side (character packs, room packs) are open formats, so the community can fill in the game while the maintainer focuses on daemon and adapter quality.
 - **Self-contained**: no feature requires another monitoring app to be installed. External tools attach only as optional extensions.
 - **Platform**: the core (daemon, standard events, adapters, web screen) is platform-neutral. Only process lookup, window focus, notifications, and sleep prevention are implemented per OS. The daemon can also run headless on a development server and be watched from a phone or tablet through a read-only viewer, with phone push as the notification channel (server mode, after the first release; [events.md](events.md)).
-- **Principle**: everything runs locally, only metadata is read (never conversation content), and nothing is sent outside unless you turn on phone push or the remote viewer.
-
-The public version tracks Claude Code, Codex, OpenCode and pi sessions in one office with eight bundled animal species. It also shows schedules and background services for OpenClaw and Hermes.
-
+- **Briefs and privacy.** The office reads agent metadata by default. Opt in with `privacy.show_briefs` for memory-only Claude Code and Codex excerpts. Explicit briefs are stored separately. See [privacy and security](privacy-security.md) for what a paired viewer can receive.
+- **Personal assistants.** Meta Muse, Claude Duet, OpenAI Dots and custom workflows check in through explicit reports. Send a brief with `agent-office emit --brief`, [local MCP](events.md#local-mcp) (`agent-office mcp`) or a [remote MCP or JSON webhook connector](events.md#remote-mcp-and-json-webhooks). Deep-linking to a specific conversation in a macOS assistant app is **unverified**.
+- **Collaborative briefs.** Hover to page through unread notes. Pin a card to check a link, [review a draft](click-panel-and-controls.md#staged-dispatch) or [answer a multiple-choice question](events.md#multiple-choice-replies). Pick one of up to four fixed options. The sender has up to 15 minutes to collect your reply. Tool and shell approvals always happen in the original tool.
 
 
 Every agent is normalized into one standard event stream; the screen and the notifier only see that stream. See [events.md](events.md).
@@ -29,15 +28,15 @@ Game screens and usage dashboards each exist. No tool combines the two and gathe
 | [Pixel Agents](https://github.com/martinmunozhr/pixel-agents) | VS Code extension; shows agents as pixel-art office characters | Claude Code only; waiting and completion are detected by heuristics that are often wrong; no usage or cost |
 | [CodexBar](https://github.com/steipete/CodexBar) | macOS menu bar app and CLI (MIT). Quota, reset time, cost estimate, and outage status for 100+ services. Agent Sessions lists Codex, Claude Code, and pi sessions and focuses their windows | Approval-wait state, tmux pane focus, and history are explicit non-goals; no game screen; no Hermes or OpenClaw |
 
-Three differentiators: hook-based, accurate tracking of several agents; approval-wait notifications at the center (a CodexBar non-goal); and local LLM server status on the same screen. Usage and cost follow CodexBar's approach but are implemented in-house for the services we need; CodexBar itself is only an optional source.
+The office combines hook-based tracking across agents with approval-wait notifications and [subscription limits and token counts](usage-and-cost.md) from local records.
 
 ## Character model
 
-One conversation (session or process) is one character. The characters are round animal colleagues; by default the session id picks the species (one of eight) and its colours, so an individual always looks the same and three Claude Code windows are told apart; with `scene.cast: per-project` every session of a project gets the same species, and with `scene.cast: per-agent` the species tells which tool a session belongs to instead. A session that needs you or runs long always has its own character.
+Each session has a character. By default the session ID picks one of eight animal species and its colours, so even three Claude Code windows can be told apart. Set `scene.cast` to `per-project` to group characters by project or `per-agent` to recognize tools by species. A session that needs you or runs long always has its own character.
 
 | Game concept | Maps to | Example |
 | --- | --- | --- |
-| Species | Session (default), project or agent kind | By default from the session id over eight animals; with `scene.cast: per-project`, from the project's folder name; with `scene.cast: per-agent`, Claude Code = cat, Codex = otter and other kinds bird; a species chosen on the card wins |
+| Species | Session (default), project or agent kind | The [per-agent defaults](customizing.md#agent-names-and-brief-links) are cat for Claude Code, otter for Codex, fox for Claude Duet, bird for OpenAI Dots and rabbit for Meta Muse. For unmapped kinds the UI hashes the agent slug to choose one of the eight species. A species chosen on the card wins. |
 | Individual | One session (`session`) | The cat working on ai-pii |
 | Child | Subagent (`parent` set) | Follows its parent, disappears when done |
 | Desk group | Project folder (`cwd`) | A Claude Code cat and a Codex otter in the same repo sit side by side |
@@ -51,7 +50,10 @@ One conversation (session or process) is one character. The characters are round
 
 ## Screen at a glance
 
-The office has a waiting room, an arched weather window, a wall board and a rewards cabinet. Beside it, the session list has six tabs (Needs you, Working, Resting, Waiting room, All and Home) and expandable Usage and Schedule sections.
+- **[Rear wall](ui-boards-and-labels.md#boards).** The VIP count and Inbox open **Needs you**. Click the **Monthly flow** whiteboard for records, **MCP Channels** for observed servers, connectors and services, or the **Schedule** corkboard and live clock for upcoming runs. The two-tier trophy cabinet opens monthly rewards and **Home**. The wooden **Usage & Quota** console opens limits and token counts.
+- **[Studio floor](spaces.md#arrivals-breaks-and-departures).** The VIP deck sits to the left of the team rugs. Colleagues take short breaks at a desk or in an armchair. After three minutes they can move to the collapsible pantry and café lounge on the right.
+- **Session list.** Choose **Needs you**, **Working**, **Resting**, **Lounge**, **All** or **Home**. Expand **Usage** or **Schedule** for details.
+- **[Lighting](ui-boards-and-labels.md#office-lighting) and [Mini Desk Strip](ui-boards-and-labels.md#mini-desk-strip).** Click a brass sconce to cycle through **Day**, **Sunset**, **Cozy Night** and **Auto**. The device remembers the mode. Choose **Mini desk** to keep the queue in view. The Electron tray also toggles the floating 420 × 136 strip.
 
 
 ## Glossary
@@ -62,12 +64,12 @@ The office has a waiting room, an arched weather window, a wall board and a rewa
 | Session | One conversation or process of an agent. Shown as one character (individual); a session that needs you or runs long always has its own character, and the list beside the office holds every session. |
 | Subagent | A session with `parent` set. Shown as a child that follows its parent. |
 | Project folder | The session's working directory. Characters from the same folder form a desk group. |
-| Space / room | The office, one space on one screen. Kinds of work become zones inside it later, chosen by the kind of work. See [spaces.md](spaces.md). |
+| Space / room | One [studio](spaces.md) with a VIP deck, team rugs and a collapsible lounge. |
 | State | One of `idle`, `working`, `waiting_dependency`, `waiting_user`, `error`, `done`, `unknown`, plus `paused` and `cancelled` where supported. |
 | `waiting_on.reason` | Why a session waits: `approval`, `input`, `child`, `tool`, or `schedule`. |
-| Boards | Lobby board (the summary row), room whiteboard, service cards (after v1), timetable board. Static panels for numbers and lists; the list of every session sits beside the office. |
-| Control tab | The second tab beside the game screen with sub-tabs Sessions, Queue, Usage, Servers, Schedule, History, Settings. See [control-tab.md](control-tab.md). |
-| Open session | The default click action: open the exact session in its original tool via `session_link`, `cli`, `api`, or `focus_window`. |
+| Boards | Six [interactive displays](ui-boards-and-labels.md#boards) on the rear wall with nine buttons for queues, records, channels, schedules and usage. |
+| Control tab | A [planned view](control-tab.md#planned-control-tab) for searching records and managing the office. The current studio uses the side panel and Settings. |
+| Open session | An action on the pinned card that tries to open the original session or bring its app forward. See [Open session](click-panel-and-controls.md#open-session). |
 | Controls | `pause`, `resume`, `interrupt_turn`, `cancel`, `rerun`. Only shown when the adapter declares them. See [click-panel-and-controls.md](click-panel-and-controls.md). |
-| Adapter | Per-agent module that turns hooks, logs, or APIs into standard events. |
+| Adapter | Per-agent module that declares data sources and available actions. |
 | Pack | A character pack (one character; several packs may share a species) or a room pack (one space). See [packs.md](packs.md). |

@@ -40,11 +40,9 @@ export type LimitCardView = {
 export type UsageBreakdownRow = {
   key: string;
   label: string;
-  costText: string;
   tokensText: string;
   breakdownText: string;
   totalTokens: number;
-  costUsd: number | null;
   lowerBound: boolean;
 };
 
@@ -57,12 +55,12 @@ export type UsageSummaryChip = {
 export type UsageView = {
   hasData: boolean;
   summaryLimit: UsageSummaryChip | null;
-  summaryCost: UsageSummaryChip | null;
+  summaryTokens: UsageSummaryChip | null;
   panelSummary: string;
   limits: LimitCardView[];
   periodTotalText: string;
   rows: UsageBreakdownRow[];
-  noteText: string;
+  noteText: string | null;
 };
 
 export function parseUsagePeriod(value: string | null): UsagePeriod {
@@ -77,19 +75,15 @@ export function parseUsageGroup(value: string | null): UsageGroup {
 }
 
 /** Compact token count ("850", "12.4k", "1.5M"). */
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, "")}k`;
-  return String(n);
-}
-
-/** Formats USD with two decimal places (or `< $0.01` shown as `0.01` when positive). */
-export function formatUsd(usd: number): string {
-  if (usd > 0 && usd < 0.01) return "0.01";
-  // Estimates have six decimal places. Restore that precision after summing before rounding to cents.
-  const microdollars = Math.round(usd * 1_000_000);
-  const cents = Math.round(microdollars / 10_000);
-  return (cents / 100).toFixed(2);
+export function formatTokens(n: number, lowerBound = false): string {
+  if (n < 1_000) return String(n);
+  const millions = n >= 1_000_000;
+  const unit = millions ? 1_000_000 : 1_000;
+  const digits = n >= (millions ? 10_000_000 : 100_000) ? 0 : 1;
+  // Rounding a minimum up would promise more tokens than we observed.
+  const step = unit / 10 ** digits;
+  const value = lowerBound ? Math.floor(n / step) * step : n;
+  return (value / unit).toFixed(digits).replace(/\.0$/, "") + (millions ? "M" : "k");
 }
 
 function providerName(provider: string): string {
@@ -111,10 +105,46 @@ function resetTextOf(resetsAt: string | null, now: number): string | null {
   return ms <= now ? words.resetPassed : words.resetsIn(duration((ms - now) / 1000));
 }
 
+export type QuotaConsole = {
+  mode: "quota" | "tokens" | "empty"; text: string; pct: number | null; barPercent: number;
+  color: "#bdeda9" | "#ffba4d"; warn: boolean; stale: boolean; observedAt: string | null;
+};
+
+const isStale = (entry: LimitEntry, now: number) => now - Date.parse(entry.observed_at) >= LIMIT_STALE_MS;
+
+/** The wall warns strictly above 80%, before rounding. The panel includes 80%. */
+export function quotaConsoleState(usage: UsageResponse | null, limits: LimitsResponse | null, now: number): QuotaConsole {
+  let best: { raw: number; stale: boolean; reached: boolean; observedAt: string } | undefined;
+  for (const entry of limits?.limits ?? []) {
+    const stale = isStale(entry, now);
+    const reached = entry.reached !== null;
+    for (const { used_percent: raw } of entry.windows) {
+      // Prefer fresh readings, then reached limits, then the busiest window.
+      if (!best || (stale !== best.stale ? !stale : reached !== best.reached ? reached : raw > best.raw)) {
+        best = { raw, stale, reached, observedAt: entry.observed_at };
+      }
+    }
+  }
+  if (best) {
+    const pct = Math.round(best.raw), warn = best.raw > LIMIT_WARN_PERCENT || best.reached;
+    return { mode: "quota", text: pct + "%", pct, barPercent: Math.max(0, Math.min(100, pct)),
+      warn, color: warn ? "#ffba4d" : "#bdeda9", stale: best.stale, observedAt: best.observedAt };
+  }
+  // Use the full observation period returned by the daemon, independently of panel filters.
+  let tokens = 0, incomplete = false;
+  for (const row of usage?.days ?? []) {
+    tokens += uncachedInput(row) + row.cached_in + row.cache_write_in + row.out;
+    if (!row.complete) incomplete = true;
+  }
+  return { mode: tokens ? "tokens" : "empty", text: tokens ? (incomplete ? "≥" : "") + formatTokens(tokens, incomplete) : "—",
+    pct: null, barPercent: 0, color: "#bdeda9", warn: false, stale: false, observedAt: null };
+}
+
+const uncachedInput = (row: UsageDay) => row.agent === "codex" ? Math.max(0, row.in - row.cached_in) : row.in;
+
 function limitCardOf(entry: LimitEntry, now: number): LimitCardView {
   const words = t().usage;
-  const observedMs = Date.parse(entry.observed_at);
-  const stale = !Number.isNaN(observedMs) && now - observedMs >= LIMIT_STALE_MS;
+  const stale = isStale(entry, now);
   const parts = [providerName(entry.provider)];
   if (entry.limit_name !== null && entry.limit_name !== entry.provider) parts.push(entry.limit_name);
   if (entry.plan_type !== null) parts.push(entry.plan_type);
@@ -146,13 +176,10 @@ type Bucket = {
   cachedIn: number;
   cacheWriteIn: number;
   out: number;
-  pricedUsd: number;
-  hasPriced: boolean;
-  hasUnpricedTokens: boolean;
   incomplete: boolean;
 };
 
-function aggregateRows(days: readonly UsageDay[], group: UsageGroup): { total: Bucket; rows: UsageBreakdownRow[] } {
+function aggregateRows(days: readonly UsageDay[], group: UsageGroup, today: string) {
   const words = t().usage;
   const makeBucket = (key: string, label: string): Bucket => ({
     key,
@@ -161,31 +188,25 @@ function aggregateRows(days: readonly UsageDay[], group: UsageGroup): { total: B
     cachedIn: 0,
     cacheWriteIn: 0,
     out: 0,
-    pricedUsd: 0,
-    hasPriced: false,
-    hasUnpricedTokens: false,
     incomplete: false,
   });
   const total = makeBucket("total", "");
+  const todayTotal = makeBucket("today", "");
   const byKey = new Map<string, Bucket>();
 
-  const add = (bucket: Bucket, row: UsageDay) => {
-    const rowTokens = row.in + row.cached_in + row.cache_write_in + row.out;
-    bucket.in += row.in;
+  const add = (bucket: Bucket, row: UsageDay, uncachedIn: number) => {
+    bucket.in += uncachedIn;
     bucket.cachedIn += row.cached_in;
     bucket.cacheWriteIn += row.cache_write_in;
     bucket.out += row.out;
     if (!row.complete) bucket.incomplete = true;
-    if (row.estimated_cost_usd !== null) {
-      bucket.pricedUsd += row.estimated_cost_usd;
-      bucket.hasPriced = true;
-    } else if (rowTokens > 0) {
-      bucket.hasUnpricedTokens = true;
-    }
   };
 
   for (const row of days) {
-    add(total, row);
+    // Split before grouping: only Codex includes cached reads in its input. Reasoning is already in out.
+    const uncachedIn = uncachedInput(row);
+    add(total, row, uncachedIn);
+    if (row.day === today) add(todayTotal, row, uncachedIn);
     const key = group === "agent" ? row.agent : group === "project" ? (row.project ?? "") : (row.model ?? "");
     const label =
       group === "agent"
@@ -198,32 +219,27 @@ function aggregateRows(days: readonly UsageDay[], group: UsageGroup): { total: B
       bucket = makeBucket(key, label);
       byKey.set(key, bucket);
     }
-    add(bucket, row);
+    add(bucket, row, uncachedIn);
   }
 
-  const toRow = (b: Bucket): UsageBreakdownRow => {
+  const count = (b: Bucket) => {
     const totalTokens = b.in + b.cachedIn + b.cacheWriteIn + b.out;
-    const lowerBound = b.hasPriced && (b.hasUnpricedTokens || b.incomplete);
-    const costUsd = b.hasPriced ? Math.round(b.pricedUsd * 1_000_000) / 1_000_000 : null;
-    const costText = costUsd !== null ? words.estimated(formatUsd(costUsd), lowerBound) : words.noPrice;
-    return {
-      key: b.key,
-      label: b.label,
-      costText,
-      tokensText: words.tokensShort(formatTokens(totalTokens)),
-      breakdownText: words.tokensBreakdown(formatTokens(b.in), formatTokens(b.cachedIn + b.cacheWriteIn), formatTokens(b.out)),
-      totalTokens,
-      costUsd,
-      lowerBound,
-    };
+    const lowerBound = b.incomplete;
+    const tokensText = words.tokensShort(`${lowerBound ? "≥" : ""}${formatTokens(totalTokens, lowerBound)}`);
+    return { totalTokens, lowerBound, tokensText };
   };
 
-  const rows = [...byKey.values()]
-    .filter((b) => b.in + b.cachedIn + b.cacheWriteIn + b.out > 0 || b.hasPriced)
-    .map(toRow)
-    .sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || b.totalTokens - a.totalTokens || a.label.localeCompare(b.label));
+  const rows: UsageBreakdownRow[] = [...byKey.values()]
+    .map((b) => ({
+      key: b.key,
+      label: b.label,
+      ...count(b),
+      breakdownText: words.tokensBreakdown(formatTokens(b.in), formatTokens(b.cachedIn), formatTokens(b.cacheWriteIn), formatTokens(b.out)),
+    }))
+    .filter((row) => row.totalTokens > 0)
+    .sort((a, b) => b.totalTokens - a.totalTokens || a.label.localeCompare(b.label));
 
-  return { total, rows };
+  return { total: count(total), todayTotal: count(todayTotal), rows };
 }
 
 export function usageView(
@@ -264,49 +280,24 @@ export function usageView(
   const dayStartsAt = usage?.day_starts_at ?? "00:00";
   const today = localDay(new Date(now).toISOString(), tz, dayStartsAt);
   const firstDay = addDays(today, -(period - 1));
-  const todayRows = allDays.filter((row) => row.day === today);
   const periodRows = allDays.filter((row) => row.day >= firstDay && row.day <= today);
-
-  const todayAgg = aggregateRows(todayRows, "agent");
-  const todayTokens = todayAgg.total.in + todayAgg.total.cachedIn + todayAgg.total.cacheWriteIn + todayAgg.total.out;
-  const todayLower = todayAgg.total.hasPriced && (todayAgg.total.hasUnpricedTokens || todayAgg.total.incomplete);
-  const todayValue = todayAgg.total.hasPriced
-    ? words.estimated(formatUsd(todayAgg.total.pricedUsd), todayLower)
-    : todayTokens > 0
-      ? words.tokensShort(formatTokens(todayTokens))
-      : null;
-
-  const hasUsageRows = allDays.some((r) => r.in + r.cached_in + r.cache_write_in + r.out > 0);
+  const { total, todayTotal, rows } = aggregateRows(periodRows, group, today);
+  const hasUsageRows = allDays.some((r) => r.in > 0 || r.cached_in > 0 || r.cache_write_in > 0 || r.out > 0);
   const hasData = limitCards.length > 0 || hasUsageRows;
-
-  const summaryCost: UsageSummaryChip | null =
-    todayValue !== null
-      ? { text: words.summaryToday(todayValue) }
-      : hasUsageRows
-        ? { text: words.summaryToday(words.estimated("0.00", false)) }
-        : null;
-
-  const periodAgg = aggregateRows(periodRows, group);
-  const periodTokens = periodAgg.total.in + periodAgg.total.cachedIn + periodAgg.total.cacheWriteIn + periodAgg.total.out;
-  const periodLower = periodAgg.total.hasPriced && (periodAgg.total.hasUnpricedTokens || periodAgg.total.incomplete);
-  const periodCostPart = periodAgg.total.hasPriced ? words.estimated(formatUsd(periodAgg.total.pricedUsd), periodLower) : words.noPrice;
+  const summaryTokens = hasUsageRows ? { text: words.summaryToday(todayTotal.tokensText) } : null;
   const periodLabel = words.periods[String(period) as "1" | "7" | "30"];
-  const periodTotalText =
-    periodTokens > 0 || periodAgg.total.hasPriced
-      ? `${periodLabel} · ${periodCostPart} · ${words.tokensShort(formatTokens(periodTokens))}`
-      : `${periodLabel} · ${words.emptyPeriod}`;
-
-  const headline = todayValue !== null ? words.summaryToday(todayValue) : summaryLimit !== null ? summaryLimit.text : periodCostPart;
-  const panelSummary = hasData ? `${words.title} · ${headline}` : words.title;
+  const periodTotalText = `${periodLabel} · ${total.totalTokens > 0 ? total.tokensText : words.emptyPeriod}`;
+  const headline = summaryTokens?.text ?? summaryLimit?.text;
+  const panelSummary = headline ? `${words.title} · ${headline}` : words.title;
 
   return {
     hasData,
     summaryLimit,
-    summaryCost,
+    summaryTokens,
     panelSummary,
     limits: limitCards,
     periodTotalText,
-    rows: periodAgg.rows,
-    noteText: words.estimateNote(usage?.pricing?.version ?? null, usage?.pricing?.source === "custom"),
+    rows,
+    noteText: total.lowerBound ? words.lowerBoundNote : null,
   };
 }

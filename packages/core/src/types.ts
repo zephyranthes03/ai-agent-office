@@ -1,6 +1,13 @@
 // Session snapshot, reducer inputs and the signal vocabulary (§2 of the state rules).
 // Pure data: every field is JSON-serialisable and timestamps are ISO 8601 strings.
 
+/** Suggested work is display data only. Posting it never dispatches a command. */
+export type SuggestedTask = { agent?: string | null; cwd?: string | null; prompt: string };
+export type BriefChoice = { id: string; label: string };
+export type BriefDecision = { choice_id: string; label: string; at: string };
+export type BriefInput = { id?: string; headline?: string | null; text: string; open_url?: string | null; task?: SuggestedTask | null; choices?: BriefChoice[] };
+export type SessionBrief = BriefInput & { id: string; at: string; source: "explicit" | "transcript"; decided?: BriefDecision };
+
 export type State = "idle" | "working" | "waiting_dependency" | "waiting_user" | "error" | "done" | "unknown" | "paused" | "cancelled";
 export type Lifecycle = "active" | "ended";
 export type WaitReason = "approval" | "input" | "child" | "tool" | "schedule";
@@ -97,7 +104,8 @@ export type SignalPayload =
   | { name: "prompt_submitted"; origin: Origin | null; returned?: Returned | null }
   /** `meta`: for a `delegation` tool, where the work went and who asked. */
   | { name: "tool_started"; tool_use_id: string; tool: string; detail: string | null; class: ToolClass; meta?: ToolMeta | null }
-  | { name: "tool_finished"; tool_use_id: string; ok: boolean; denied: boolean }
+  /** Some reporters name the tool only at start. A named finish can stand on its own. */
+  | { name: "tool_finished"; tool_use_id: string; ok: boolean; denied: boolean; mcp_server?: string }
   | { name: "approval_requested"; tool_use_id: string | null; tool: string | null; detail: string | null }
   /** An approval request the agent's own reviewer decides (Codex auto-review): nobody is waited for. */
   | { name: "approval_reviewed"; tool: string | null; detail: string | null }

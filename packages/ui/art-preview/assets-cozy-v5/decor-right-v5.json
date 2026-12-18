@@ -1,0 +1,348 @@
+{
+  "version": 1,
+  "width": 1344,
+  "height": 756,
+  "coordinateSystem": "Source image pixels, origin top left, +y down. Rectangles and slices are half-open. normalizedAnchors = (point - rect origin) / rect size. Separate layers use rect-local pixels.",
+  "cropPolicy": "solidBounds encloses alpha >= 16. rect adds 8 px. connectedAlphaPixels counts the largest 4-connected component at 16. alphaPixels includes multipart items.",
+  "frames": {
+    "monsteraPlant": {
+      "anchors": {
+        "potCenter": {
+          "x": 198,
+          "y": 280
+        },
+        "groundBottom": {
+          "x": 201,
+          "y": 346
+        }
+      },
+      "rect": {
+        "x": 100,
+        "y": 55,
+        "width": 190,
+        "height": 301
+      },
+      "solidBounds": {
+        "x": 108,
+        "y": 63,
+        "width": 174,
+        "height": 285
+      },
+      "connectedAlphaPixels": 24308,
+      "alphaPixels": 24308,
+      "normalizedAnchors": {
+        "potCenter": {
+          "x": 0.515789,
+          "y": 0.747508
+        },
+        "groundBottom": {
+          "x": 0.531579,
+          "y": 0.966777
+        }
+      }
+    },
+    "rubberPlant": {
+      "anchors": {
+        "potCenter": {
+          "x": 513,
+          "y": 303
+        },
+        "groundBottom": {
+          "x": 513,
+          "y": 345
+        }
+      },
+      "rect": {
+        "x": 426,
+        "y": 66,
+        "width": 181,
+        "height": 289
+      },
+      "solidBounds": {
+        "x": 434,
+        "y": 74,
+        "width": 165,
+        "height": 273
+      },
+      "connectedAlphaPixels": 21181,
+      "alphaPixels": 21181,
+      "normalizedAnchors": {
+        "potCenter": {
+          "x": 0.480663,
+          "y": 0.820069
+        },
+        "groundBottom": {
+          "x": 0.480663,
+          "y": 0.965398
+        }
+      }
+    },
+    "floorLamp": {
+      "anchors": {
+        "bulbAnchor": {
+          "x": 808,
+          "y": 135
+        },
+        "groundBottom": {
+          "x": 851,
+          "y": 345
+        }
+      },
+      "rect": {
+        "x": 763,
+        "y": 65,
+        "width": 129,
+        "height": 290
+      },
+      "solidBounds": {
+        "x": 771,
+        "y": 73,
+        "width": 113,
+        "height": 274
+      },
+      "connectedAlphaPixels": 8338,
+      "alphaPixels": 8338,
+      "normalizedAnchors": {
+        "bulbAnchor": {
+          "x": 0.348837,
+          "y": 0.241379
+        },
+        "groundBottom": {
+          "x": 0.682171,
+          "y": 0.965517
+        }
+      }
+    },
+    "botanicalFrames": {
+      "anchors": {
+        "wallMountAnchor": {
+          "x": 1100,
+          "y": 194
+        },
+        "rightMountAnchor": {
+          "x": 1202,
+          "y": 245
+        }
+      },
+      "rect": {
+        "x": 1039,
+        "y": 88,
+        "width": 208,
+        "height": 229
+      },
+      "solidBounds": {
+        "x": 1047,
+        "y": 96,
+        "width": 192,
+        "height": 213
+      },
+      "connectedAlphaPixels": 18409,
+      "alphaPixels": 26611,
+      "normalizedAnchors": {
+        "wallMountAnchor": {
+          "x": 0.293269,
+          "y": 0.462882
+        },
+        "rightMountAnchor": {
+          "x": 0.783654,
+          "y": 0.68559
+        }
+      }
+    },
+    "coatRack": {
+      "anchors": {
+        "hook": {
+          "x": 225,
+          "y": 434
+        },
+        "groundBottom": {
+          "x": 170,
+          "y": 696
+        }
+      },
+      "rect": {
+        "x": 152,
+        "y": 405,
+        "width": 104,
+        "height": 301
+      },
+      "solidBounds": {
+        "x": 160,
+        "y": 413,
+        "width": 88,
+        "height": 285
+      },
+      "connectedAlphaPixels": 10804,
+      "alphaPixels": 10804,
+      "normalizedAnchors": {
+        "hook": {
+          "x": 0.701923,
+          "y": 0.096346
+        },
+        "groundBottom": {
+          "x": 0.173077,
+          "y": 0.966777
+        }
+      }
+    },
+    "doorClosed": {
+      "anchors": {
+        "threshold": {
+          "x": 516,
+          "y": 664
+        },
+        "handle": {
+          "x": 550,
+          "y": 574
+        },
+        "matCenter": {
+          "x": 490,
+          "y": 684
+        },
+        "groundBottom": {
+          "x": 510,
+          "y": 708
+        }
+      },
+      "rect": {
+        "x": 412,
+        "y": 403,
+        "width": 174,
+        "height": 314
+      },
+      "solidBounds": {
+        "x": 420,
+        "y": 411,
+        "width": 158,
+        "height": 298
+      },
+      "connectedAlphaPixels": 29505,
+      "alphaPixels": 33519,
+      "normalizedAnchors": {
+        "threshold": {
+          "x": 0.597701,
+          "y": 0.83121
+        },
+        "handle": {
+          "x": 0.793103,
+          "y": 0.544586
+        },
+        "matCenter": {
+          "x": 0.448276,
+          "y": 0.894904
+        },
+        "groundBottom": {
+          "x": 0.563218,
+          "y": 0.971338
+        }
+      }
+    },
+    "doorOpen": {
+      "anchors": {
+        "threshold": {
+          "x": 855,
+          "y": 670
+        },
+        "walkOutAnchor": {
+          "x": 852,
+          "y": 685
+        },
+        "handle": {
+          "x": 817,
+          "y": 585
+        },
+        "groundBottom": {
+          "x": 827,
+          "y": 708
+        }
+      },
+      "thresholdLine": [
+        {
+          "x": 834,
+          "y": 665
+        },
+        {
+          "x": 877,
+          "y": 676
+        }
+      ],
+      "rect": {
+        "x": 728,
+        "y": 403,
+        "width": 174,
+        "height": 314
+      },
+      "solidBounds": {
+        "x": 736,
+        "y": 411,
+        "width": 158,
+        "height": 298
+      },
+      "connectedAlphaPixels": 33815,
+      "alphaPixels": 33815,
+      "normalizedAnchors": {
+        "threshold": {
+          "x": 0.729885,
+          "y": 0.850318
+        },
+        "walkOutAnchor": {
+          "x": 0.712644,
+          "y": 0.898089
+        },
+        "handle": {
+          "x": 0.511494,
+          "y": 0.579618
+        },
+        "groundBottom": {
+          "x": 0.568966,
+          "y": 0.971338
+        }
+      }
+    },
+    "doorLoungeFold": {
+      "anchors": {
+        "threshold": {
+          "x": 1148,
+          "y": 684
+        },
+        "hinge": {
+          "x": 1156,
+          "y": 585
+        },
+        "groundBottom": {
+          "x": 1220,
+          "y": 700
+        }
+      },
+      "rect": {
+        "x": 1055,
+        "y": 402,
+        "width": 182,
+        "height": 308
+      },
+      "solidBounds": {
+        "x": 1063,
+        "y": 410,
+        "width": 166,
+        "height": 292
+      },
+      "connectedAlphaPixels": 41800,
+      "alphaPixels": 41800,
+      "normalizedAnchors": {
+        "threshold": {
+          "x": 0.510989,
+          "y": 0.915584
+        },
+        "hinge": {
+          "x": 0.554945,
+          "y": 0.594156
+        },
+        "groundBottom": {
+          "x": 0.906593,
+          "y": 0.967532
+        }
+      }
+    }
+  },
+  "image": "decor-right-v5.png"
+}

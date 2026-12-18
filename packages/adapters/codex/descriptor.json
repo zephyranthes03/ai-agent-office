@@ -42,6 +42,14 @@
       "note": "token_count events; rate_limits selection rules in docs/usage-and-cost.md."
     },
     {
+      "kind": "session_log",
+      "provides": ["briefs"],
+      "reads": ["~/.codex/sessions/*/*/*/rollout-*.jsonl"],
+      "max_read_bytes": 1048576,
+      "allowlisted_keys": ["type", "timestamp", "payload.type", "payload.id", "payload.role", "payload.message", "payload.content[].type", "payload.content[].text"],
+      "note": "Only with privacy.show_briefs on and screen sharing off, for active top-level hook sessions. Assistant output text only, in memory."
+    },
+    {
       "kind": "local_db",
       "provides": [
         "identity",

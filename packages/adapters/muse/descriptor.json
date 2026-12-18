@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "muse",
+  "name": "Meta Muse",
+  "homepage": "https://muse.ai/",
+  "strategies": [],
+  "open": ["session_link", "focus_window"],
+  "controls": [],
+  "schedule": [],
+  "permissions": { "read_paths": [], "write_paths": [], "network": [], "spawn": [] }
+}

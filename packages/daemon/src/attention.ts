@@ -10,12 +10,19 @@ import { toMs } from "@agent-office/core";
 import type { Snapshots, State } from "@agent-office/core";
 import { changesState, startsTurn, TURN_STATES } from "./history.ts";
 import type { HistoryRow } from "./history.ts";
+import { screenTaskKey } from "./schedule.ts";
 
 export type { HistoryRow } from "./history.ts";
 
 // The list's shape, as the screens read it, is written once in core.
 import type { Attention, Away, Ended, Internal, Long, NeedsYou, NeedsYouSignal, Opened, Ready } from "@agent-office/core";
 export type { Attention, Away, Ended, Internal, Long, NeedsYou, NeedsYouSignal, Opened, Ready };
+
+/** Missed tasks carry their key, signal and timestamp. Only the key can contain private text. */
+export function attentionForScreen(list: Attention, maskTaskKey: boolean): Attention {
+  if (!maskTaskKey) return list;
+  return { ...list, needs_you: list.needs_you.map((entry) => entry.signal === "schedule_missed" ? { ...entry, session: screenTaskKey(entry.session) } : entry) };
+}
 
 const BUSY: readonly State[] = ["working", "waiting_dependency"];
 /** Rest other than idle: a turn just ended (done, cancelled) or a session paused by a report. */

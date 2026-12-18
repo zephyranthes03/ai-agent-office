@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "hook_id": "20d2fb6e-c988-4cbf-834a-83037521a081",
+  "agent": "claude-code",
+  "observed_at": "2026-11-02T03:34:00.000Z",
+  "event": {
+    "hook_event_name": "Stop",
+    "session_id": "s1",
+    "detail": null,
+    "tool_meta": null,
+    "background": 2
+  },
+  "process": { "ppid": 31337, "hook_pid": 31401, "uid": 501, "platform": "darwin" },
+  "terminal": { "ssh": false }
+}

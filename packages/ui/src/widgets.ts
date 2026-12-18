@@ -44,4 +44,8 @@ export const star = (view: SessionView): HTMLElement[] => {
   return [mark];
 };
 
-export const accessibleName = (view: SessionView) => `${view.name} · ${t().card.identity(view.identity.code)} · ${agentLine(view)} · ${statusLine(view)}`;
+export function briefCount(count: number): HTMLElement {
+  return el("span", "brief-count", `+${count - 1}`);
+}
+
+export const accessibleName = (view: SessionView, briefs = 0) => `${view.name} · ${t().card.identity(view.identity.code)} · ${agentLine(view)} · ${statusLine(view)}${briefs ? ` · ${t().briefs.title} ${briefs}` : ""}`;

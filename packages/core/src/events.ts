@@ -3,8 +3,9 @@
 // completed, origin → unknown), as the schema compatibility rules require; an unknown lifecycle
 // value is ignored. `toEvent` goes the other way: a snapshot as the standard event the UI reads.
 import { clipDetail } from "./detail.ts";
+import { knownToolMeta } from "./hook-envelope.ts";
 import { ORIGINS, STATES, WAIT_REASONS } from "./types.ts";
-import type { Lifecycle, Origin, Outcome, Signal, Snapshot, State, WaitingOn, WaitReason } from "./types.ts";
+import type { BriefInput, SessionBrief, Lifecycle, Origin, Outcome, Signal, Snapshot, State, WaitingOn, WaitReason } from "./types.ts";
 
 const OUTCOMES: readonly Outcome[] = ["completed", "failed", "interrupted", "cancelled"];
 
@@ -13,6 +14,7 @@ export type StateReportEvent = {
   agent: string;
   session: string;
   state: string;
+  brief?: BriefInput;
   waiting_on?: { reason: string; target?: string | null } | null;
   detail?: string | null;
   result?: { outcome: string; at?: string | null } | null;
@@ -53,13 +55,14 @@ export function signalFromEvent(event: StateReportEvent, at: string): Signal {
 
 /** What the daemon knows about a session besides its snapshot (from the hook envelopes). */
 /** Where a session runs, from its verified process: an app, an editor, or a terminal. */
-export type Launcher = "claude-app" | "codex-app" | "vscode" | "terminal";
+export type Launcher = "claude-app" | "duet-app" | "codex-app" | "muse-app" | "vscode" | "terminal";
 /** `origin`: an origin the daemon learnt from the agent's own records (a scheduler's run opened this session), shown instead of the snapshot's. */
-export type SessionMeta = { cwd: string | null; launcher?: Launcher | null; title?: string | null; origin?: Origin | null };
+export type SessionMeta = { briefs?: SessionBrief[]; project?: string | null; cwd: string | null; launcher?: Launcher | null; title?: string | null; origin?: Origin | null };
 
 /** A standard event (schema version 1) describing one session as the reducer sees it. */
 export type StandardEvent = {
   schema_version: 1;
+  briefs?: SessionBrief[];
   agent: string;
   session: string;
   parent: string | null;
@@ -98,7 +101,8 @@ export function toEvent(snapshot: Snapshot, meta: SessionMeta): StandardEvent {
     agent: snapshot.agent,
     session: snapshot.session,
     parent: snapshot.parent,
-    project: projectOf(meta.cwd),
+    project: projectOf(meta.cwd) ?? meta.project ?? null,
+    ...(meta.briefs?.length ? { briefs: meta.briefs.slice(0, 8) } : {}),
     cwd: meta.cwd,
     state: snapshot.state,
     lifecycle: snapshot.lifecycle,
@@ -110,7 +114,7 @@ export function toEvent(snapshot: Snapshot, meta: SessionMeta): StandardEvent {
     ...(meta.launcher ? { launcher: meta.launcher } : {}),
     ...(meta.title ? { title: clipDetail(meta.title)! } : {}),
     ...(snapshot.parent !== null && snapshot.child_type ? { child_type: clipDetail(snapshot.child_type)! } : {}),
-    ...(snapshot.delegations.open.length > 0 || snapshot.delegations.returned > 0 ? { delegations: { open: snapshot.delegations.open.map((item) => ({ target: clipDetail(item.target), initiation: clipDetail(item.initiation), since: item.started_at })), returned: snapshot.delegations.returned } } : {}),
+    ...(snapshot.delegations.open.length > 0 || snapshot.delegations.returned > 0 ? { delegations: { open: snapshot.delegations.open.map((item) => ({ ...knownToolMeta(item.target, item.initiation), since: item.started_at })), returned: snapshot.delegations.returned } } : {}),
     ...(snapshot.background > 0 && snapshot.lifecycle === "active" ? { background: snapshot.background } : {}),
   };
 }

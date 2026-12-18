@@ -7,12 +7,14 @@
 // module only sets values and text, never markup.
 import type { SettingsPatch } from "@agent-office/core";
 import type { Connection, SaveResult, Settings } from "./client.ts";
+import { createConnectorsPanel } from "./connectors-panel.ts";
 import { byId } from "./dom.ts";
 import { messagesOf, t } from "./i18n/index.ts";
+import { isLightingMode, type LightingMode } from "./lighting.ts";
 import { OWNER_CHOICES, OWNER_DEFAULTS, OWNER_KEYS, OWNER_TIMER_MAX, ownerSettings } from "./settings.ts";
 import type { OwnerKey, OwnerSettings } from "./settings.ts";
 
-type Toggle = "needs_you_glow" | "notifications_ready";
+type Toggle = typeof TOGGLES[number];
 type Timer = keyof typeof OWNER_TIMER_MAX;
 /** The form as it stands: each box ticked or not, each menu's value and each timer's text as typed. */
 export type SettingsDraft = { [K in OwnerKey]: K extends Toggle ? boolean : string };
@@ -27,12 +29,13 @@ export const SETTING_FIELDS: Readonly<Record<OwnerKey, string>> = {
   needs_you_glow: "setting-glow",
   notification_sound: "setting-sound",
   notifications_ready: "setting-ready",
+  show_briefs: "setting-briefs",
   wander_after_s: "setting-wander",
   away_after_min: "setting-away",
 };
-const TOGGLES: readonly OwnerKey[] = ["needs_you_glow", "notifications_ready"];
+const TOGGLES = ["needs_you_glow", "notifications_ready", "show_briefs"] as const satisfies readonly OwnerKey[];
 const TIMERS: readonly Timer[] = ["wander_after_s", "away_after_min"];
-const isToggle = (key: OwnerKey): key is Toggle => TOGGLES.includes(key);
+const isToggle = (key: OwnerKey): key is Toggle => (TOGGLES as readonly OwnerKey[]).includes(key);
 const isTimer = (key: OwnerKey): key is Timer => (TIMERS as readonly OwnerKey[]).includes(key);
 
 /** A timer's text as a whole number from 0 to `max`; undefined for anything else (blank, a fraction, a sign, an exponent). */
@@ -92,6 +95,8 @@ export function saveError(result: Extract<SaveResult, { ok: false }>): string {
 type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; text: () => string };
 type On = (target: EventTarget, type: string, listener: EventListener) => void;
 export type SettingsPanelDeps = {
+  /** Local to the display. Never part of the owner's draft or PATCH. */
+  lighting?: { getLighting: () => LightingMode; setLighting: (mode: LightingMode) => void };
   /** Sends the changed settings to the daemon (client.ts saveSettings). */
   save: (patch: SettingsPatch) => Promise<SaveResult>;
   /** The daemon's settings after a save, for the rest of the page to follow at once. */
@@ -99,13 +104,24 @@ export type SettingsPanelDeps = {
 };
 export type SettingsPanel = ReturnType<typeof createSettingsPanel>;
 
-export function createSettingsPanel({ save, applied }: SettingsPanelDeps) {
+export function createSettingsPanel({ save, applied, lighting }: SettingsPanelDeps) {
   const trigger = byId<HTMLButtonElement>("settings-button");
   const dialog = byId<HTMLDialogElement>("settings-dialog");
+  const connectorsPanel = createConnectorsPanel();
+  let sharing = false;
+  function refreshConnectors() {
+    if (dialog.open && !trigger.hidden && !trigger.disabled && !sharing) void connectorsPanel.refresh();
+    else connectorsPanel.hide();
+  }
   const status = byId("settings-status");
   const saveButton = byId<HTMLButtonElement>("settings-save");
   const cancelButton = byId<HTMLButtonElement>("settings-cancel");
   const field = (key: OwnerKey) => byId<HTMLInputElement | HTMLSelectElement>(SETTING_FIELDS[key]);
+  const lightingMenu = byId<HTMLSelectElement>("setting-lighting");
+  function syncLighting(): void {
+    if (lighting) lightingMenu.value = lighting.getLighting();
+  }
+  syncLighting();
 
   /** What the daemon last said (its defaults for what it did not say), and which settings it said. */
   let saved: OwnerSettings = { ...OWNER_DEFAULTS };
@@ -153,6 +169,10 @@ export function createSettingsPanel({ save, applied }: SettingsPanelDeps) {
 
   /** The daemon's settings: the form follows them, except where the owner has changed a value and not saved it yet. */
   function sync(settings: Settings): void {
+    if (sharing !== (settings.screen_share_mode === true)) {
+      sharing = settings.screen_share_mode === true;
+      refreshConnectors();
+    }
     const sent = ownerSettings(settings);
     const next: OwnerSettings = { ...OWNER_DEFAULTS, ...sent };
     if (dialog.open) {
@@ -174,6 +194,7 @@ export function createSettingsPanel({ save, applied }: SettingsPanelDeps) {
     if (inFlight === 0) state = { kind: "idle" };
     invalid = null;
     dialog.showModal();
+    refreshConnectors();
     render();
   }
   const close = () => dialog.close();
@@ -225,12 +246,14 @@ export function createSettingsPanel({ save, applied }: SettingsPanelDeps) {
   function relabel(): void {
     byId("setting-language-ko").textContent = messagesOf("ko").languageName;
     byId("setting-language-en").textContent = messagesOf("en").languageName;
+    connectorsPanel.relabel();
     render();
   }
   relabel();
 
   return {
     sync,
+    syncLighting,
     open,
     close,
     relabel,
@@ -239,8 +262,10 @@ export function createSettingsPanel({ save, applied }: SettingsPanelDeps) {
     setAccess(viewer: boolean, connection: Connection, token: boolean): void {
       if (connection === "live") connected = true;
       const next = triggerState(viewer, connection, connected, token);
+      const changed = trigger.disabled !== next.disabled || trigger.hidden !== next.hidden;
       trigger.hidden = next.hidden;
       trigger.disabled = next.disabled;
+      if (changed && dialog.open) refreshConnectors();
       if (next.hidden && dialog.open) close();
     },
     wire(on: On): void {
@@ -249,9 +274,12 @@ export function createSettingsPanel({ save, applied }: SettingsPanelDeps) {
         event.preventDefault();
         void submit();
       });
-      // An edit takes back an earlier "saved" or error: the status speaks of the form as it is.
-      const edited = () => {
-        if (inFlight > 0) return;
+      if (lighting) on(lightingMenu, "change", () => {
+        if (isLightingMode(lightingMenu.value)) lighting.setLighting(lightingMenu.value);
+      });
+      // Only edits to the owner's draft clear a previous "saved" or error.
+      const edited = (event: Event) => {
+        if (event.target === lightingMenu || inFlight > 0) return;
         state = { kind: "idle" };
         invalid = null;
         render();
@@ -267,6 +295,8 @@ export function createSettingsPanel({ save, applied }: SettingsPanelDeps) {
         backdropPress = false;
       });
       on(dialog, "close", () => {
+        if (dialog.open) return;
+        connectorsPanel.hide();
         if (!trigger.hidden && !trigger.disabled) trigger.focus({ preventScroll: true });
       });
     },

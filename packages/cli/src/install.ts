@@ -4,9 +4,10 @@
 // indentation and line endings, and never changes an entry that is not ours. Installing also
 // writes the launcher at the fixed path the entries name; uninstalling leaves the launcher.
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, realpathSync, writeFileSync } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { addHooks, installerFor, isOurHandler, removeHooks, reporterInstallerFor } from "@agent-office/adapters";
 import type { HookEdit, HookEntry, Installer } from "@agent-office/adapters";
@@ -14,6 +15,7 @@ import { officeHome, pathsFor, writeAtomic } from "@agent-office/daemon";
 import { planLauncher, stableNodePath, writeLauncher } from "./install-launcher.ts";
 import type { InstallContext } from "./install-launcher.ts";
 import { reporterStatus, runReporterInstall } from "./install-reporter.ts";
+import { readPrivateOrRegularText, sameFile } from "./transport.ts";
 
 export { launcherScript, stableNodePath } from "./install-launcher.ts";
 export type { InstallContext } from "./install-launcher.ts";
@@ -52,28 +54,51 @@ export function systemContext(): InstallContext {
   };
 }
 
-/** What the agent's settings file holds now. */
-type SettingsFile = {
-  /** The path the agent reads. */
-  path: string;
-  /** Where writes go: the file itself, or the target when `path` is a symbolic link. */
+/** Keep the entry the agent reads (possibly a dotfiles link) and its resolved write target. */
+type Snapshot = {
   target: string;
+  parent: string;
+  directory: BigIntStats;
+  entry: BigIntStats | undefined;
+  file: BigIntStats | undefined;
   text: string | null;
-  value: unknown;
-  mode: number;
 };
+type SettingsFile = Snapshot & { path: string; value: unknown };
+const SETTINGS_MAX = 1024 * 1024;
 
 /** The file a settings path leads to, and its text (null when there is none). */
-function locate(path: string): { target: string; text: string | null } | { problem: string } {
-  let target = path;
-  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    if (!existsSync(path)) return { problem: `${path} is a symbolic link to a file that does not exist` };
-    target = realpathSync(path);
+function locate(path: string, before?: Snapshot): Snapshot | { problem: string; absent?: true } {
+  let parent: string | undefined;
+  try {
+    parent = realpathSync(dirname(path));
+    const directory = lstatSync(parent, { bigint: true });
+    if (!directory.isDirectory()) return { problem: `${parent} is not a folder` };
+    const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    // On recheck, refuse a replacement before following a new link or reading a different file.
+    if (before && (before.parent !== parent || !sameFile(before.directory, directory) || !sameFile(before.entry, entry))) {
+      return { problem: `${path} changed while waiting for confirmation` };
+    }
+    if (!entry) return { parent, directory, entry, target: join(parent, basename(path)), file: undefined, text: null };
+    const target = realpathSync(path);
+    const file = lstatSync(target, { bigint: true });
+    if (!file.isFile() || (!entry.isSymbolicLink() && !sameFile(entry, file))) return { problem: `${path} is not a stable regular file` };
+    if (before && (before.target !== target || !sameFile(before.file, file))) return { problem: `${path} changed while waiting for confirmation` };
+    const text = readPrivateOrRegularText(target, { expected: file, maxBytes: SETTINGS_MAX });
+    if (typeof text === "string") return { parent, directory, entry, target, file, text };
+    if (text.problem === "EFBIG") return { problem: `${path} exceeds 1 MiB; nothing was changed` };
+    if (text.problem === "EILSEQ") return { problem: `${path} is not valid UTF-8; nothing was changed` };
+    return { problem: `could not read ${path} (${text.problem}); nothing was changed` };
+  } catch (error) {
+    const { code, errno } = error as NodeJS.ErrnoException;
+    if (!code || typeof errno !== "number") throw error;
+    if (parent === undefined && code === "ENOENT") return { problem: `${dirname(path)} is not a folder`, absent: true };
+    return { problem: `could not read ${path} (${code}); nothing was changed` };
   }
-  const stat = statSync(target, { throwIfNoEntry: false });
-  if (stat === undefined) return { target, text: null };
-  if (!stat.isFile()) return { problem: `${path} is not a file` };
-  return { target, text: readFileSync(target, "utf8") };
+}
+
+function unchanged(before: SettingsFile): boolean {
+  const now = locate(before.path, before);
+  return !("problem" in now) && now.text === before.text;
 }
 
 /** Where JSON.parse found the error, when it says, without the file text V8 may quote (it can hold secrets). */
@@ -88,12 +113,12 @@ function whereIn(error: SyntaxError): string {
  */
 function readSettings(installer: Installer, ctx: Pick<InstallContext, "env" | "userHome">, { exact = true } = {}): SettingsFile | { problem: string; absent?: true } {
   const dir = ctx.env[installer.configDirEnv] || join(ctx.userHome, installer.defaultConfigDir);
-  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return { problem: `${dir} is not a folder; is ${installer.agent} installed? (${installer.configDirEnv} is honoured)`, absent: true };
   const path = join(dir, installer.hooksFile);
   const found = locate(path);
+  if ("absent" in found) return { problem: `${found.problem}; is ${installer.agent} installed? (${installer.configDirEnv} is honoured)`, absent: true };
   if ("problem" in found) return found;
-  const { target, text } = found;
-  if (text === null) return { path, target, text, value: {}, mode: 0o600 };
+  const { text } = found;
+  if (text === null) return { path, ...found, value: {} };
   let value: unknown = {};
   let inexact = false;
   if (text.trim() !== "") {
@@ -109,7 +134,7 @@ function readSettings(installer: Installer, ctx: Pick<InstallContext, "env" | "u
     }
   }
   if (inexact && exact) return { problem: `${path} holds an integer too large to save back exactly; nothing was changed` };
-  return { path, target, text, value, mode: statSync(target).mode & 0o777 };
+  return { path, ...found, value };
 }
 
 /** The new file text, laid out like the old one: its indentation (or none, if it was one line) and line endings. */
@@ -122,8 +147,9 @@ function serialise(value: unknown, old: string | null): string {
   return !blank && old.includes("\r\n") ? text.replaceAll("\n", "\r\n") : text;
 }
 
-/** Changes as `+`/`-` lines, each distinct handler once with the events it is for. */
-function describe(sign: string, entries: HookEntry[]): string {
+/** Only added handlers come from our adapter. Old commands, args and extra keys may hold secrets. */
+function describe(sign: "+" | "-", entries: HookEntry[]): string {
+  if (sign === "-") return entries.map(({ event }) => `  - agent-office-hook (details redacted) for ${/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(event) ? event : "[other event]"}\n`).join("");
   const byHandler = new Map<string, string[]>();
   for (const { event, handler } of entries) {
     const key = JSON.stringify(handler);
@@ -176,13 +202,16 @@ export async function runInstall(request: InstallRequest, ctx: InstallContext): 
   const edit: HookEdit = request.action === "install" ? addHooks(settings.value, installer.entries(launcher)) : removeHooks(settings.value);
   if ("problem" in edit) return refuse(`${settings.path}: ${edit.problem}; nothing was changed`);
   const settingsChange = edit.added.length + edit.removed.length > 0;
+  // Keep the installed file readable by doctor and uninstall-hooks.
+  const text = settingsChange ? serialise(edit.next, settings.text) : null;
+  if (text !== null && Buffer.byteLength(text) > SETTINGS_MAX) return refuse(`${settings.path} would exceed 1 MiB; nothing was changed`);
 
   if (!settingsChange && launcherState === "unchanged") {
     ctx.out(request.action === "install" ? `${installer.agent}: agent-office hooks are already installed in ${settings.path}\n` : `${installer.agent}: no agent-office hooks in ${settings.path}\n`);
     return 0;
   }
   const backup = settingsChange && settings.text !== null ? `${settings.path}.agent-office-backup-${ctx.now()}` : null;
-  ctx.out(`${installer.agent} hook settings: ${settings.path}${settings.target === settings.path ? "" : ` (link to ${settings.target})`}${settings.text === null ? " (new file)" : ""}\n`);
+  ctx.out(`${installer.agent} hook settings: ${settings.path}${settings.entry?.isSymbolicLink() ? ` (link to ${settings.target})` : ""}${settings.text === null ? " (new file)" : ""}\n`);
   if (!settingsChange) ctx.out("  no changes\n");
   ctx.out(describe("-", edit.removed));
   ctx.out(describe("+", edit.added));
@@ -198,14 +227,16 @@ export async function runInstall(request: InstallRequest, ctx: InstallContext): 
 
   try {
     // Nothing is written when the file moved or changed while the question was open.
-    const now = locate(settings.path);
-    if ("problem" in now || now.target !== settings.target || now.text !== settings.text) return refuse(`${settings.path} changed while waiting for confirmation; run again to see the new changes`);
+    const changed = `${settings.path} changed while waiting for confirmation; run again to see the new changes`;
+    if (!unchanged(settings)) return refuse(changed);
     const launcherProblem = writeLauncher(plan, ctx);
     if (launcherProblem !== null) return refuse(launcherProblem);
-    if (settingsChange) {
+    if (text !== null) {
       // The backup may hold secrets (env, apiKeyHelper) and sits outside any folder the file was protected by.
       if (settings.text !== null && backup !== null) writeFileSync(backup, settings.text, { mode: 0o600, flag: "wx" });
-      writeAtomic(settings.target, serialise(edit.next, settings.text), settings.mode);
+      const mode = settings.file ? Number(settings.file.mode & 0o777n) : 0o600;
+      if (!unchanged(settings)) return refuse(changed);
+      writeAtomic(settings.target, text, mode);
     }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

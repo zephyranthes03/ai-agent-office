@@ -28,8 +28,10 @@ function totalsOf(usage: unknown): CodexTotals | null {
 /** `resets_at` is Unix seconds (all local values had ten digits); milliseconds are recognised by size. */
 function resetTime(value: unknown): string | null {
   const n = count(value);
-  if (n === null || n === 0) return null;
-  return new Date(n > 1e12 ? n : n * 1000).toISOString();
+  if (n === null) return null;
+  const ms = n >= 1e12 ? n : n * 1000;
+  if (!Number.isFinite(ms) || ms <= 0 || ms > 8.64e15) return null;
+  return new Date(ms).toISOString();
 }
 
 function windowOf(name: "primary" | "secondary", value: unknown): CodexLimitWindow | null {

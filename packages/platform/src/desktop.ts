@@ -10,6 +10,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateBriefUrl } from "@agent-office/core";
 import { lookupProcesses } from "./processes.ts";
 import type { ProcessInfo } from "./processes.ts";
 
@@ -28,8 +29,8 @@ export type Desktop = {
   focusTerminalTab: (tty: string) => Promise<boolean>;
   /** Brings an app forward by its bundle path. */
   activateApp: (bundle: string) => Promise<boolean>;
-  /** Opens one of the agents' own app links (`claude://…`, `codex://…`), which the app handles. */
-  openLink: (url: string) => Promise<boolean>;
+  /** Opens a validated agent app link or credential-free HTTPS URL. */
+  openLink: (url: string, allowedSchemes?: readonly string[]) => Promise<boolean>;
   /** Opens a new window of `app` that changes to `cwd` and runs `argv` there, in the user's login shell. */
   openTerminal: (app: TerminalApp, cwd: string, argv: string[], extras?: LaunchExtras) => Promise<boolean>;
   /**
@@ -98,8 +99,7 @@ const TIMEOUT_MS = 5000;
 /** iTerm2 session ids are UUIDs (`ITERM_SESSION_ID` is `w0t1p0:<uuid>`). */
 export const ITERM_UUID = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
 const TTY = /^\/dev\/ttys?\d{1,4}$/;
-/** The app links "open session" may hand to the system: the agents' own schemes, plain characters only. */
-export const APP_LINK = /^(claude|codex):\/\/[A-Za-z0-9/?=._&-]{1,200}$/;
+export { APP_LINK } from "@agent-office/core";
 const TMUX_PANE = /^%\d{1,6}$/;
 
 /** One word for a POSIX shell: single-quoted, with each `'` written as `'\''`. */
@@ -222,8 +222,9 @@ export function createDesktop(scriptsDir: string, os: string = process.platform,
       if (!bundle.startsWith("/") || !bundle.endsWith(".app")) return false;
       return (await run("/usr/bin/open", ["-a", bundle])).ok;
     },
-    async openLink(url) {
-      return APP_LINK.test(url) && (await run("/usr/bin/open", [url])).ok;
+    async openLink(url, allowedSchemes) {
+      const safe = validateBriefUrl(url, allowedSchemes);
+      return safe !== null && (await run("/usr/bin/open", [safe])).ok;
     },
     async openTerminal(app, cwd, argv, extras = {}) {
       if (extras.pidFile !== undefined && (!extras.pidFile.startsWith("/") || extras.pidFile.includes("\0"))) return false;

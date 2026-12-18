@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "purpose": "Private v4 cutout renderer assembly profiles; source PNGs unchanged. Tuned via real renderer captures; not a production character-pack manifest.",
+  "purpose": "Assembly profiles for the five bundled cutout atlases. Pivots and joints use fractions of the corresponding padded crop.",
   "species": {
     "dog": {
       "frames": {
         "head": {
           "pivot": {
-            "x": 0.537,
-            "y": 0.9
+            "x": 0.528,
+            "y": 0.835
           },
-          "suggestedWidth": 72
+          "suggestedWidth": 69
         },
         "torso": {
           "pivot": {
@@ -56,8 +56,8 @@
       },
       "joints": {
         "head": {
-          "x": 0.6,
-          "y": 0.168
+          "x": 0.574,
+          "y": 0.204
         },
         "nearArm": {
           "x": 0.42,
@@ -77,7 +77,7 @@
         }
       },
       "frontHeight": 68,
-      "frontHeadWidth": 70.56,
+      "frontHeadWidth": 68,
       "coloredParts": [
         "torso",
         "nearArm",
@@ -88,10 +88,10 @@
       "frames": {
         "head": {
           "pivot": {
-            "x": 0.4702,
-            "y": 0.9
+            "x": 0.472,
+            "y": 0.887
           },
-          "suggestedWidth": 46
+          "suggestedWidth": 58
         },
         "torso": {
           "pivot": {
@@ -138,8 +138,8 @@
       },
       "joints": {
         "head": {
-          "x": 0.549230303030303,
-          "y": 0.12
+          "x": 0.537,
+          "y": 0.179
         },
         "nearArm": {
           "x": 0.4,
@@ -159,7 +159,7 @@
         }
       },
       "frontHeight": 68,
-      "frontHeadWidth": 45.08,
+      "frontHeadWidth": 56,
       "coloredParts": [
         "torso",
         "nearArm",
@@ -170,10 +170,10 @@
       "frames": {
         "head": {
           "pivot": {
-            "x": 0.5226,
-            "y": 0.9
+            "x": 0.52,
+            "y": 0.88
           },
-          "suggestedWidth": 65
+          "suggestedWidth": 64
         },
         "torso": {
           "pivot": {
@@ -220,8 +220,8 @@
       },
       "joints": {
         "head": {
-          "x": 0.67,
-          "y": 0.12
+          "x": 0.65,
+          "y": 0.152
         },
         "nearArm": {
           "x": 0.46,
@@ -241,7 +241,7 @@
         }
       },
       "frontHeight": 68,
-      "frontHeadWidth": 72.4,
+      "frontHeadWidth": 69,
       "coloredParts": [
         "torso"
       ]
@@ -250,10 +250,10 @@
       "frames": {
         "head": {
           "pivot": {
-            "x": 0.5704,
-            "y": 0.9
+            "x": 0.545,
+            "y": 0.835
           },
-          "suggestedWidth": 68
+          "suggestedWidth": 60
         },
         "torso": {
           "pivot": {
@@ -300,8 +300,8 @@
       },
       "joints": {
         "head": {
-          "x": 0.6204000000000001,
-          "y": 0.138
+          "x": 0.566,
+          "y": 0.194
         },
         "nearArm": {
           "x": 0.34,
@@ -321,7 +321,7 @@
         }
       },
       "frontHeight": 68,
-      "frontHeadWidth": 66.64,
+      "frontHeadWidth": 60,
       "coloredParts": [
         "torso",
         "nearArm",
@@ -332,37 +332,37 @@
       "frames": {
         "head": {
           "pivot": {
-            "x": 0.5585,
+            "x": 0.55,
             "y": 0.9
           },
-          "suggestedWidth": 65
+          "suggestedWidth": 62
         },
         "torso": {
           "pivot": {
-            "x": 0.66,
+            "x": 0.59,
             "y": 0.87
           },
-          "suggestedWidth": 72,
+          "suggestedWidth": 76,
           "seatSupport": {
-            "x": 0.58802718,
-            "y": 0.97790055
+            "x": 0.58701657,
+            "y": 0.97037037
           }
         },
         "nearArm": {
           "pivot": {
-            "x": 0.354,
-            "y": 0.186
+            "x": 0.345,
+            "y": 0.22
           },
-          "suggestedWidth": 20,
+          "suggestedWidth": 25,
           "mirrorX": false
         },
         "farArm": {
           "pivot": {
-            "x": 0.376,
-            "y": 0.184
+            "x": 0.57,
+            "y": 0.215
           },
-          "suggestedWidth": 19.6,
-          "mirrorX": true,
+          "suggestedWidth": 24.5,
+          "mirrorX": false,
           "perspectiveScale": 1
         },
         "nearLeg": {
@@ -370,42 +370,44 @@
             "x": 0.45,
             "y": 0.14
           },
-          "suggestedWidth": 18
+          "suggestedWidth": 21
         },
         "farLeg": {
           "pivot": {
             "x": 0.45,
             "y": 0.14
           },
-          "suggestedWidth": 16
+          "suggestedWidth": 19
         }
       },
       "joints": {
         "head": {
-          "x": 0.6678125,
-          "y": 0.325
+          "x": 0.594,
+          "y": 0.164
         },
         "nearArm": {
-          "x": 0.44,
-          "y": 0.45
+          "x": 0.4,
+          "y": 0.29
         },
         "farArm": {
-          "x": 0.79,
-          "y": 0.41
+          "x": 0.776,
+          "y": 0.25
         },
         "nearLeg": {
-          "x": 0.54,
+          "x": 0.479,
           "y": 0.88
         },
         "farLeg": {
-          "x": 0.8300000000000001,
+          "x": 0.739,
           "y": 0.88
         }
       },
-      "frontHeight": 68,
-      "frontHeadWidth": 63.699999999999996,
+      "frontHeight": 66,
+      "frontHeadWidth": 62,
       "coloredParts": [
-        "torso"
+        "torso",
+        "nearArm",
+        "farArm"
       ]
     }
   }

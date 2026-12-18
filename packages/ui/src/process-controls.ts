@@ -34,6 +34,12 @@ export function requestText(request: ControlRequest): string {
   return request.reason === null ? words.failed(request.status) : (words.reasons[request.reason] ?? words.failed(request.reason));
 }
 
+export async function postControl(path: string, body: unknown, signal?: AbortSignal): Promise<{ status: number; error: string | null; request: ControlRequest | null }> {
+  const reply = await fetch(path, { method: "POST", ...(signal && { signal }), headers: { authorization: `Bearer ${currentToken() ?? ""}`, "content-type": "application/json", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify(body), cache: "no-store" });
+  const value = await reply.json() as { error?: string; request?: ControlRequest };
+  return { status: reply.status, error: value.error ?? null, request: reply.ok ? value.request ?? null : null };
+}
+
 export function createProcessControls(deps: ProcessControlsDeps) {
   let state: ControlsState = NO_CONTROLS;
   /** The session and control waiting for the owner's confirmation. */
@@ -45,7 +51,8 @@ export function createProcessControls(deps: ProcessControlsDeps) {
   let cardKey = "";
   let startKey = "";
   /** The service and control waiting for the owner's confirmation, and an immediate refusal for one. */
-  let serviceConfirm: { agent: string; control: "start" | "stop" | "restart" } | null = null;
+  let serviceConfirm: { box: HTMLElement; instance: string | null; agent: string; control: "start" | "stop" | "restart" } | null = null;
+  const sending = new Set<string>();
   let serviceRefused: { agent: string; text: string } | null = null;
 
   const latestFor = (session: string): ControlRequest | undefined => state.requests.find((request) => request.session === session);
@@ -54,12 +61,6 @@ export function createProcessControls(deps: ProcessControlsDeps) {
   function chip(session: string): string | null {
     const latest = latestFor(session);
     return latest !== undefined && OPEN.includes(latest.status) ? (t().controls.chip[latest.control] ?? null) : null;
-  }
-
-  async function post(path: string, body: unknown): Promise<{ status: number; error: string | null; request: ControlRequest | null }> {
-    const reply = await fetch(path, { method: "POST", headers: { authorization: `Bearer ${currentToken() ?? ""}`, "content-type": "application/json", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify(body), cache: "no-store" });
-    const value = (await reply.json().catch(() => ({}))) as { error?: string; request?: ControlRequest };
-    return { status: reply.status, error: value.error ?? null, request: value.request ?? null };
   }
 
   /** The request the answer named, unless the stream already brought a newer word of it (it may arrive first). */
@@ -76,7 +77,7 @@ export function createProcessControls(deps: ProcessControlsDeps) {
     confirming = null;
     if (instance === undefined) return render();
     refused = null;
-    const reply = await post(`/v1/sessions/${encodeURIComponent(session)}/controls/${control}`, { instance });
+    const reply = await postControl(`/v1/sessions/${encodeURIComponent(session)}/controls/${control}`, { instance });
     if (reply.request === null) refused = { session, text: refusal(reply.status, reply.error) };
     else remember(reply.request);
     render();
@@ -87,7 +88,7 @@ export function createProcessControls(deps: ProcessControlsDeps) {
     const folder = byId<HTMLSelectElement>("start-folder").value;
     const cwd = folder === "" ? byId<HTMLInputElement>("start-path").value.trim() : folder;
     refused = null;
-    const reply = await post("/v1/controls/start", { agent, cwd });
+    const reply = await postControl("/v1/controls/start", { agent, cwd });
     if (reply.request === null) refused = { session: null, text: refusal(reply.status, reply.error) };
     else {
       startRequest = reply.request.id;
@@ -97,12 +98,22 @@ export function createProcessControls(deps: ProcessControlsDeps) {
   }
 
   async function askService(agent: string, control: "start" | "stop" | "restart", instance: string | null): Promise<void> {
+    if (viewerMode || sending.has(agent) || !state.services.some(s => s.agent === agent && s.instance === instance && s.controls.includes(control))) return;
     serviceConfirm = null;
     serviceRefused = null;
-    const reply = await post(`/v1/services/${encodeURIComponent(agent)}/controls/${control}`, { instance });
-    if (reply.request === null) serviceRefused = { agent, text: refusal(reply.status, reply.error) };
-    else remember(reply.request);
-    render();
+    sending.add(agent);
+    renderServices();
+    try {
+      const reply = await postControl(`/v1/services/${encodeURIComponent(agent)}/controls/${control}`, { instance });
+      if (reply.request === null) serviceRefused = { agent, text: refusal(reply.status, reply.error) };
+      else remember(reply.request);
+    } catch (error) {
+      console.warn("agent-office: service control request failed", error);
+      serviceRefused = { agent, text: t().app.daemonUnreachable };
+    } finally {
+      sending.delete(agent);
+      renderServices();
+    }
   }
 
   function button(text: string, onClick: () => void, className = "quiet-button"): HTMLButtonElement {
@@ -192,15 +203,18 @@ export function createProcessControls(deps: ProcessControlsDeps) {
   }
 
   function renderServices(): void {
+    if (viewerMode) return;
     const words = t().controls;
     for (const box of document.querySelectorAll<HTMLElement>(".schedule-service")) {
       const agent = box.dataset["agent"]!;
       const service = state.services.find((entry) => entry.agent === agent);
       const latest = state.requests.find((request) => request.service === agent);
       const shown = latest !== undefined && (OPEN.includes(latest.status) || deps.now() - Date.parse(latest.resolved_at ?? latest.requested_at) < OUTCOME_MS) ? latest : undefined;
-      const confirm = serviceConfirm?.agent === agent ? serviceConfirm.control : null;
+      if (serviceConfirm?.box === box && (serviceConfirm.instance !== service?.instance ||
+        !service.controls.includes(serviceConfirm.control) || (shown && OPEN.includes(shown.status)))) serviceConfirm = null;
+      const confirm = serviceConfirm?.box === box ? serviceConfirm.control : null;
       const refusedText = serviceRefused?.agent === agent ? serviceRefused.text : null;
-      const key = JSON.stringify([service, shown, confirm, refusedText, t().languageName]);
+      const key = JSON.stringify([service, shown, confirm, sending.has(agent), refusedText, t().languageName]);
       if (box.dataset["key"] === key) continue;
       box.dataset["key"] = key;
       box.hidden = service === undefined;
@@ -216,14 +230,14 @@ export function createProcessControls(deps: ProcessControlsDeps) {
         status.setAttribute("role", "status");
         children.push(status);
       }
-      if (shown === undefined || !OPEN.includes(shown.status)) {
+      if (!sending.has(agent) && (shown === undefined || !OPEN.includes(shown.status))) {
         const row = el("div", "control-actions");
         if (confirm !== null) {
           const ask = `${words.service.ask[confirm] ?? ""}${agent === "codex" && confirm !== "start" ? words.service.askAllThreads : ""}`;
-          row.append(button(words.service.confirm, () => void askService(agent, confirm, service.instance).catch(failed), "quiet-button is-confirm"), button(words.cancel, () => ((serviceConfirm = null), render())));
+          row.append(button(words.service.confirm, () => void askService(agent, confirm, service.instance), "quiet-button is-confirm"), button(words.cancel, () => ((serviceConfirm = null), render())));
           children.push(el("p", "control-ask", ask), row);
         } else if (service.controls.length > 0) {
-          for (const control of service.controls) row.append(button(words.service.action[control] ?? control, () => ((serviceConfirm = { agent, control }), render())));
+          for (const control of service.controls) row.append(button(words.service.action[control] ?? control, () => ((serviceConfirm = { box, agent, instance: service.instance, control }), render())));
           children.push(row);
         }
       }
@@ -256,13 +270,25 @@ export function createProcessControls(deps: ProcessControlsDeps) {
   }
 
   return {
+    clearStart() {
+      startOpen = false;
+      startKey = "";
+      // Settings can precede the controls update. Reopening must not restore the old folders.
+      state = { ...state, start: { ...state.start, folders: [] } };
+      const panel = byId("start-panel");
+      panel.hidden = true;
+      byId("new-session").setAttribute("aria-expanded", "false");
+      panel.replaceChildren();
+    },
     setState(next: ControlsState) {
-      state = next;
+      state = { ...next, services: next.services ?? [] };
       // A refusal is about the request just made; a new report replaces it once the selection moved on.
       if (refused !== null && refused.session !== null && refused.session !== deps.selectedId()) refused = null;
       render();
     },
     render,
+    services: () => state.services,
+    renderServices,
     chip,
     wire,
     relabel() {

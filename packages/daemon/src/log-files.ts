@@ -2,12 +2,13 @@
 // Claude Code transcripts and Codex rollouts by their folder layout (links are not followed), and
 // reads with a byte cap that keep whole lines (a file's tail, a forward read from a cursor, its head).
 // Used by the usage collector (usage.ts) and the transcript watch.
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, realpathSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, sep } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { codexTurnMeta, transcriptMeta } from "@agent-office/adapters";
 import type { CodexTurnMeta, TranscriptMeta } from "@agent-office/adapters";
+import { readAt } from "./files.ts";
 
 /** Byte cap of a file's first read (the adapters' session-log strategies). */
 export const TAIL_BYTES = 1024 * 1024;
@@ -24,18 +25,34 @@ export function agentHomes(env: NodeJS.ProcessEnv = process.env, home: string = 
 /** The tail the transcript-metadata strategy reads (claude-code adapter, strategy 2). */
 const META_TAIL_BYTES = 64 * 1024;
 
+/** A hook may use the configured home or its canonical spelling (e.g. /var vs /private/var).
+ * Check each directory below that root before visiting the next one, including the log root. */
+function checkedLog(home: string, folder: string, path: string): string | null {
+  if (!isAbsolute(path) || !path.endsWith(".jsonl") || path.split(sep).includes("..")) return null;
+  let dir = join(home, folder);
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
+  const inside = (rel: string) => !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+  let rel = relative(dir, path);
+  if (!inside(rel)) rel = relative(realpathSync(dir), path);
+  if (!inside(rel)) return null;
+  const parts = rel.split(sep);
+  const name = parts.pop()!;
+  for (const part of parts) {
+    dir = join(dir, part);
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
+  }
+  const file = join(dir, name);
+  return lstatSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
+}
+
 /**
  * The transcript metadata of the file a Claude Code hook named, or null. The path comes from a hook
  * envelope, so it is used only when it is a regular `.jsonl` file that really lies inside the
  * agent's `projects` folder; anything else is not opened.
  */
 export function readTranscriptMeta(homes: AgentHomes, path: string): TranscriptMeta | null {
-  if (!isAbsolute(path) || !path.endsWith(".jsonl")) return null;
-  const projects = join(homes.claude, "projects");
-  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || !existsSync(projects)) return null;
-  const real = realpathSync(path);
-  if (!real.startsWith(realpathSync(projects) + sep)) return null;
-  return transcriptMeta(readTail(real, META_TAIL_BYTES).text);
+  const file = checkedLog(homes.claude, "projects", path);
+  return file === null ? null : transcriptMeta(readTail(file, META_TAIL_BYTES).text);
 }
 
 /**
@@ -44,12 +61,8 @@ export function readTranscriptMeta(homes: AgentHomes, path: string): TranscriptM
  * session-log strategy's 1 MiB: a turn's context line precedes everything the turn wrote.
  */
 export function readCodexTurnMeta(homes: AgentHomes, path: string): CodexTurnMeta | null {
-  if (!isAbsolute(path) || !path.endsWith(".jsonl")) return null;
-  const sessions = join(homes.codex, "sessions");
-  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || !existsSync(sessions)) return null;
-  const real = realpathSync(path);
-  if (!real.startsWith(realpathSync(sessions) + sep)) return null;
-  return codexTurnMeta(readTail(real, TAIL_BYTES).text);
+  const file = checkedLog(homes.codex, "sessions", path);
+  return file === null ? null : codexTurnMeta(readTail(file, TAIL_BYTES).text);
 }
 
 /**
@@ -64,17 +77,6 @@ function openLog(file: string): { fd: number; size: number; mtimeMs: number } {
     throw Object.assign(new Error(`not a regular file: ${basename(file)}`), { code: "ENOTREG" });
   }
   return { fd, size: stat.size, mtimeMs: stat.mtimeMs };
-}
-
-function readAt(fd: number, start: number, length: number): Buffer {
-  const buffer = Buffer.alloc(length);
-  let read = 0;
-  while (read < length) {
-    const n = readSync(fd, buffer, read, length - read, start + read);
-    if (n === 0) break;
-    read += n;
-  }
-  return buffer.subarray(0, read);
 }
 
 /** Whole lines only: the bytes up to the last newline. */
@@ -141,6 +143,7 @@ export type Unlisted = (code: string) => void;
 /** The entries of a folder; none when it does not exist. */
 function entries(dir: string, unlisted: Unlisted | undefined): Dirent[] {
   try {
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
     return readdirSync(dir, { withFileTypes: true });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -156,8 +159,8 @@ function found(dir: string, names: Dirent[], match: (name: string) => boolean): 
   return names.flatMap((entry) => {
     if (!entry.isFile() || !match(entry.name)) return [];
     const file = join(dir, entry.name);
-    const stat = statSync(file, { throwIfNoEntry: false });
-    return stat ? [{ file, mtimeMs: stat.mtimeMs, size: stat.size }] : [];
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    return stat?.isFile() ? [{ file, mtimeMs: stat.mtimeMs, size: stat.size }] : [];
   });
 }
 

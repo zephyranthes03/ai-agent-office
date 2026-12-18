@@ -25,7 +25,7 @@ export type EnvelopeEvent = {
   model: string | null;
   detail: string | null;
   /** For a tool the adapter declares as a `delegation` (it hands work to another session): the tool input's `target` and `initiation` enums, nothing else of the input. */
-  tool_meta: { target: string | null; initiation: string | null } | null;
+  tool_meta: { target: "cloud" | null; initiation: "user_asked" | "own_initiative" | null } | null;
   /** On `Stop` and `SubagentStop`: how many entries of the input's `background_tasks` are the session's own work still running; nothing else of the list. Null when the input has no list. */
   background: number | null;
 };
@@ -96,14 +96,21 @@ export type EnvelopeInput = {
   observedAt: string;
 };
 
-/** The two enums of a delegation tool's input; each at most this long (they are words such as `cloud` or `user_asked`). */
-const TOOL_META_MAX = 32;
+/** Only known delegation values may leave the hook, even when detail is disabled. */
 function toolMetaOf(raw: Record<string, unknown>, tool: string | null): EnvelopeEvent["tool_meta"] {
   if (tool === null || !DELEGATION_TOOLS.has(tool)) return null;
   const input = raw["tool_input"];
   if (input === null || typeof input !== "object" || Array.isArray(input)) return null;
-  const record = input as Record<string, unknown>;
-  return { target: field(record["target"], TOOL_META_MAX), initiation: field(record["initiation"], TOOL_META_MAX) };
+  const { target, initiation } = input as Record<string, unknown>;
+  return knownToolMeta(target, initiation);
+}
+
+/** The same allowlist applies to hook input, older v1 envelopes and saved delegations. */
+export function knownToolMeta(target: unknown, initiation: unknown): NonNullable<EnvelopeEvent["tool_meta"]> {
+  return {
+    target: target === "cloud" ? target : null,
+    initiation: initiation === "user_asked" || initiation === "own_initiative" ? initiation : null,
+  };
 }
 
 /** Events whose input lists the session's background work (Claude Code's `Stop` and `SubagentStop`). */

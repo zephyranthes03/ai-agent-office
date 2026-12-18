@@ -23,8 +23,32 @@
       },
       "required": ["open", "returned"]
     },
+    "brief": { "$ref": "#/$defs/brief", "description": "One explicit brief on a direct report." },
+    "briefs": {
+      "type": "array", "maxItems": 8,
+      "description": "Unread stack set by the daemon. Ignored on input.",
+      "items": {
+        "$ref": "#/$defs/brief",
+        "type": "object", "required": ["id", "at", "source"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "source": { "enum": ["explicit", "transcript"] },
+          "decided": {
+            "description": "Daemon-set reply in memory only. Ignored on input.",
+            "type": "object", "additionalProperties": false, "required": ["choice_id", "label", "at"],
+            "properties": {
+              "choice_id": { "$ref": "#/$defs/choiceId" },
+              "label": { "$ref": "#/$defs/choiceLabel" },
+              "at": { "type": "string", "format": "date-time" }
+            }
+          }
+        },
+        "if": { "properties": { "source": { "const": "transcript" } } },
+        "then": { "properties": { "choices": false, "decided": false } }
+      }
+    },
     "background": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Daemon-set, informational: how much of the session's background work (commands, subagents, monitors it left running) still ran when its agent last said, as its hook counted it; absent when none. The session is not waiting for the owner: it rests while the work runs. Ignored on input." },
-    "launcher": { "type": "string", "enum": ["claude-app", "codex-app", "vscode", "terminal"], "description": "Where the session runs (an app, an editor, a terminal), set by the daemon from the session's verified process; ignored on input." },
+    "launcher": { "type": "string", "enum": ["claude-app", "duet-app", "codex-app", "muse-app", "vscode", "terminal"], "description": "Where the session runs (an app, an editor, a terminal), set by the daemon from the session's verified process; ignored on input." },
     "title": { "type": "string", "maxLength": 64, "description": "The title the agent's own apps show for the session (Claude Code's session title, a Codex thread's name), read by the daemon; ignored on input." },
     "space": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,31}$", "description": "Room id override; otherwise classified by rules." },
     "state": { "$ref": "#/$defs/state" },
@@ -65,7 +89,44 @@
   },
   "if": { "properties": { "state": { "enum": ["waiting_user", "waiting_dependency"] } }, "required": ["state"] },
   "then": { "required": ["waiting_on"], "properties": { "waiting_on": { "type": "object" } } },
+  "allOf": [{
+    "if": {
+      "required": ["waiting_on"],
+      "properties": { "waiting_on": { "type": "object", "required": ["reason"], "properties": { "reason": { "const": "approval" } } } }
+    },
+    "then": { "properties": { "brief": { "type": "object", "properties": { "choices": false } } } }
+  }],
   "$defs": {
+    "choiceId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$" },
+    "choiceLabel": { "type": "string", "minLength": 1, "maxLength": 48 },
+    "brief": {
+      "type": "object", "required": ["text"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "headline": { "type": ["string", "null"], "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 320, "description": "The daemon keeps up to six lines and normalizes CRLF." },
+        "choices": {
+          "type": "array", "minItems": 1, "maxItems": 4,
+          "items": {
+            "type": "object", "required": ["id", "label"], "additionalProperties": false,
+            "properties": { "id": { "$ref": "#/$defs/choiceId" }, "label": { "$ref": "#/$defs/choiceLabel" } }
+          }
+        },
+        "open_url": {
+          "type": ["string", "null"], "maxLength": 512,
+          "pattern": "^(?:[hH][tT][tT][pP][sS]://[^\\s\\p{Cc}]+|[hH][tT][tT][pP]://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]+)?(?:[/?#][^\\s\\p{Cc}]*)?|(?!(?:http|https|javascript|data|file|vbscript|blob|about|ws|wss|ftp|ssh|tel|mailto|shell|cmd|osascript):)[a-z][a-z0-9+.-]{0,31}://[A-Za-z0-9/?=._&%:-]{1,240})$",
+          "description": "The daemon also validates the URL and checks custom app schemes against its configuration."
+        },
+        "task": {
+          "type": ["object", "null"], "required": ["prompt"],
+          "properties": {
+            "agent": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+            "cwd": { "type": ["string", "null"], "maxLength": 1024 },
+            "prompt": { "type": "string", "minLength": 1, "maxLength": 600 }
+          }
+        }
+      }
+    },
     "state": {
       "type": "string",
       "enum": ["idle", "working", "waiting_dependency", "waiting_user", "error", "done", "unknown", "paused", "cancelled"]

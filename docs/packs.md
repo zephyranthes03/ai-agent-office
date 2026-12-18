@@ -76,7 +76,7 @@ With `per-session` each session gets one of the bundled species from its session
 
 ## Bundled cast and art targets
 
-The bundled characters are round animal colleagues whose body shape differs per species: `otter`, `cat`, `bird`, `dog`, `rabbit`, `fox`, `panda` and `hedgehog`. By default each session gets its own, so sessions of one agent look different; the name tag and the card say which agent a session belongs to. With `scene.cast: per-agent` the default mapping is `claude-code` → `cat`, `codex` → `otter`, and other agent kinds get `bird`.
+The bundled characters are round animal colleagues whose body shape differs per species: `otter`, `cat`, `bird`, `dog`, `rabbit`, `fox`, `panda` and the chinchilla (saved as `hedgehog` for compatibility). By default each session gets its own, so sessions of one agent look different; the name tag and the card say which agent a session belongs to. With `scene.cast: per-agent` the default mapping is `claude-code` → `cat`, `codex` → `otter`, and other agent kinds get `bird`.
 
 Individuals of one species are told apart by their name tag and the pack's `palettes`.
 
@@ -89,4 +89,4 @@ Targets for these packs, and a good starting point for community packs:
 
 ## v1 contents
 
-v1 ships one office and two species (a cat for Claude Code, an otter for Codex), plus this format documentation.
+v1 ships one office, all eight [bundled species](#bundled-cast-and-art-targets) and this format documentation.

@@ -7,6 +7,9 @@
   },
   "privacy": {
     "detail_level": "target",
+    "show_briefs": false,
+    "trusted_open_hosts": [],
+    "allowed_url_schemes": [],
     "screen_share_mode": false
   },
   "states": {
@@ -19,9 +22,18 @@
     "approval_wait_timeout_s": null,
     "long_turn_min": 20
   },
+  "agent_names": {},
   "species": {
     "claude-code": "cat",
-    "codex": "otter"
+    "codex": "otter",
+    "claude-duet": "fox",
+    "dots": "bird",
+    "muse": "rabbit"
+  },
+  "schedule": {
+    "bench_before_min": 15,
+    "missed_after_min": 15,
+    "rest_after_min": 5
   },
   "spaces": {
     "default": "lounge",

@@ -15,3 +15,10 @@ export async function loadJson<T>(url: string): Promise<T> {
   if (!response.ok) throw new Error(t().app.artFileFailed(url));
   return (await response.json()) as T;
 }
+
+/** Sheets whose image name is relative to their own JSON, with or without a leading "./". */
+export async function loadSheet<T extends { image: string }>(folder: string, file: string) {
+  const data = await loadJson<T>(`./${folder}/${file}`);
+  const image = await loadImage(`./${folder}/${data.image}`);
+  return { data, image };
+}

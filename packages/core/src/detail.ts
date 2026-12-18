@@ -24,26 +24,24 @@ export function clipDetail(value: string | null | undefined): string | null {
     .join("");
 }
 
-const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-/** Shell syntax that makes a whitespace split meaningless: quotes, substitutions, escapes. */
-const SHELL_SYNTAX = /["'`$()\\]/;
+/** Skip only complete, literal ASCII assignments. Shell syntax can change where the value ends. */
+const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=[\w./:@%+,=#^-]*$/;
 const PROGRAM = /^[\w.+/-]+$/;
 const baseName = (path: string): string => path.split(/[\\/]/).pop() ?? "";
 const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
 /**
  * First program of a shell command: skips leading NAME=value assignments (they can hold secrets)
- * and keeps only the executable's base name. Returns "" when the command does not split plainly
- * on whitespace before its program (a quoted or substituted assignment such as `KEY="a b" cmd`),
- * since any token taken from it could be part of a value.
+ * and keeps only the executable's base name. Bash can keep Unicode whitespace and bare carriage
+ * returns inside values. Split only at spaces, tabs and line breaks, and stop on ambiguity.
  */
 export function commandProgram(command: unknown): string {
-  const tokens = String(command ?? "").trim().split(/\s+/).filter(Boolean);
-  const index = tokens.findIndex((token) => !ENV_ASSIGNMENT.test(token));
-  if (index < 0) return "";
-  if (tokens.slice(0, index).some((token) => SHELL_SYNTAX.test(token))) return "";
-  const program = tokens[index]!;
-  return PROGRAM.test(program) ? baseName(program) : "";
+  if (typeof command !== "string") return "";
+  for (const token of command.split(/[ \t]+|\r?\n/)) {
+    if (token === "" || ENV_ASSIGNMENT.test(token)) continue;
+    return PROGRAM.test(token) ? baseName(token) : "";
+  }
+  return "";
 }
 
 const FILE_TOOLS = new Set(["Edit", "Write", "Read", "MultiEdit", "NotebookEdit", "apply_patch"]);
@@ -65,6 +63,7 @@ export function deriveDetail(input: unknown, { description: withDescription = fa
   const record = input as Record<string, unknown>;
   const tool = text(record["tool_name"]);
   if (tool === null) return null;
+  if (tool.startsWith("mcp__")) return clipDetail(tool);
   const raw = record["tool_input"];
   const toolInput = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   let detail = tool;

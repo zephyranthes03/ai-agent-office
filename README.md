@@ -1,17 +1,36 @@
 # AI Agent Office
 
-**Privacy first: this app reads only metadata from your AI agents (state, tool names, token counts, folder names, titles), never conversation content, and sends nothing off your machine unless you turn on phone push or the remote viewer.**
+**The office reads agent metadata by default.** Turn on **Show local response summaries** (`privacy.show_briefs`) in Settings to see short Claude Code and Codex excerpts. They stay in memory on this computer. Explicit briefs are stored locally even with summaries off. A paired viewer at `full` detail can see them, including suggested prompts. Remote connectors, viewing and phone push are off by default. See [privacy and security](docs/privacy-security.md).
 
-A local idle-game office for your AI coding agents. Each session is a round animal colleague (otter, cat, bird, dog, rabbit, fox, panda or hedgehog — one per session, per project or per agent kind) sharing a single cozy office that grows by wings as more sessions start, with a waiting room below, weather outside the arched window that reflects how the office is doing, a wall board of how the month's turns went, and a cabinet of monthly rewards.
+**Cozy Diorama v5 Bento Studio** brings your coding sessions and personal assistants into one local office. Each session appears as one of eight round animal colleagues — otter, cat, bird, dog, rabbit, fox, panda or chinchilla.
 
-![AI Agent Office — local office scene with animal colleagues, window weather, monthly wall board, and live status side panel](docs/images/office-overview.png)
+Assistants check in at the raised VIP concierge deck. In the [Bento grid](docs/spaces.md), solo projects share an **Open desk** and team rugs merge into eight-seat islands as teams grow. Colleagues pass envelopes when they delegate work or return it. A short break starts at a desk or armchair. Longer breaks move to the collapsible pantry and café lounge on the right. Six clickable displays line the rear wall.
 
-Underneath the calm screen is an ambient status board you can keep open all day:
+![Cozy Diorama v5 Bento Studio with Meta Muse at the VIP deck, two teams on the api-server and web-app rugs, Codex at a café table, six rear-wall displays and the All list](docs/images/office-overview.png)
 
-- **Attention signals & clickable notifications**: who needs you right now (an approval or input wait, a failed turn, a session lost mid-turn, or a missed scheduled run) and who has finished a turn (counting background subprocesses whole), with a chime or the colleague's animal cry. Clicking a session or notification brings its terminal tab, tmux pane, VS Code window or desktop app conversation forward, or reopens an ended session.
-- **Usage, subscription limits & estimated cost**: Codex rate-limit windows with reset countdowns, plus token counts and API-equivalent estimated USD costs per service, project and model from local logs (`Claude Code`, `Codex`, and custom price overrides in `~/.agent-office/custom-pricing.json`).
-- **Schedules & background services**: read-only schedule tracking across Codex, Claude Desktop (Code/Cowork), OpenClaw, Hermes and OpenCode, with one-confirmation start/stop/restart for background gateways and servers.
-- **Remote phone & tablet viewer**: optional read-only Wi-Fi / Tailscale viewer (`--viewer`) with 8-character device pairing and encrypted Web Push alerts (RFC 8291 + VAPID).
+## Personal assistants & collaborative briefs
+
+In the sample office above, **Meta Muse** has a release digest ready. You can answer its question in the office. Claude Code's request to run Bash needs your approval in Claude Code.
+
+**Meta Muse**, **Claude Duet**, **OpenAI Dots** and custom or open-source agents check in at the VIP deck through explicit reports. [Connect an assistant or workflow](#connect-personal-assistants--workflows) via local MCP, `agent-office emit --brief`, remote MCP or JSON webhooks. Send a brief when email triage, a calendar check, a document review or a CI run finishes or needs a decision.
+
+- **Read the stack.** A folded note marks an unread brief. `+N` counts additional notes. Hover to page through them or click the colleague to pin the full stack in the [detail panel](docs/click-panel-and-controls.md#detail-panel) (`#detail-panel`).
+- **[Multiple-choice replies](docs/events.md#multiple-choice-replies).** Pick one of 1–4 fixed options, such as **Post summary** or **Review at 17:00**. **Tool and shell approvals always happen in the original tool.**
+- **Collect replies.** The sender polls a memory-only queue within 15 minutes using `office_poll_decisions`, `POST /v1/decisions/poll` locally or `POST /decisions/poll` on its connector. The queue accepts no callback URL and makes no outbound request, eliminating callback SSRF.
+- **Check the destination.** For an unfamiliar HTTPS link, verify the domain and URL before choosing **Open once** or **Trust domain & open**. Trust includes subdomains. Screen sharing blocks brief links. On macOS the office can try a link or bring the assistant app forward. Deep-linking to a specific conversation is **unverified**.
+- **[Staged Dispatch](docs/click-panel-and-controls.md#staged-dispatch)** copies a suggested prompt and can open a blank local Claude Code terminal in the target folder. You review, paste and submit the draft yourself.
+
+## Around the studio
+
+- **[Interactive wall displays](docs/ui-boards-and-labels.md#boards).** Click the VIP count or Inbox to open **Needs you**. The **Monthly flow** whiteboard opens month and quarter records. The two-tier **Trophy & Archive** cabinet opens monthly rewards above and **Home** below.
+- **[MCP Channels & Services](docs/events.md#channels).** The board puts errors and warnings first. It tracks active sessions and failures by server slug from `mcp__<server>__<tool>` hook names, without reading tool arguments or secrets. Click for hook delivery, remote connectors and background services.
+- **Schedule and quota.** Click the **Schedule** corkboard or live clock for upcoming runs across Codex, Claude Desktop, OpenClaw, Hermes and OpenCode. The wooden **Usage & Quota** gauge opens Codex limits and reset times, plus Claude Code and Codex token counts by service, project or model over 1, 7 or 30 days.
+- **[Studio lighting](docs/ui-boards-and-labels.md#office-lighting).** Click a brass wall sconce to cycle through **Day**, **Sunset**, **Cozy Night** and **Auto**. The device remembers your choice. In the evening, lamps light occupied desks where someone is working or needs you.
+- **[Floating Mini Desk Strip](docs/ui-boards-and-labels.md#mini-desk-strip).** Choose **Mini desk** (`#mode=strip`) or check **Mini desk strip** in the Electron tray. The same sandboxed Electron window floats at 420 × 136 pixels with no preload script or application IPC. Click a colleague to return to their card.
+- **[Notifications](docs/notifications.md).** Hear a chime or animal call for input and approval waits, failed or lost turns and missed runs. You can also enable completion alerts. Click to return to the session on macOS.
+- **Phone and tablet viewer.** Pair a read-only Wi-Fi or Tailscale viewer (`--viewer`) with an eight-character code and opt into encrypted Web Push alerts.
+
+## Supported agents and platforms
 
 The office tracks **Claude Code**, **Codex**, **OpenCode** and **pi** sessions, monitors **OpenClaw** and **Hermes** schedules and services, and accepts `agent-office emit` from scripts and cron jobs. It requires Node 22.18 or later.
 
@@ -43,6 +62,30 @@ npm run ui
 ```
 
 
+## Connect personal assistants & workflows
+
+Use `muse` for Meta Muse, `claude-duet` for Claude Duet, `dots` for OpenAI Dots or your own agent slug. From a source checkout, replace `agent-office` with `node packages/cli/bin/agent-office.mjs`.
+
+**[Local MCP](docs/events.md#local-mcp).** With the daemon running, configure your MCP client to launch `agent-office mcp` over stdio. Use `office_status` to check the office, `office_post_brief` to send a note with optional choices, `office_poll_decisions` to collect replies and `office_dismiss_briefs` to clear notes.
+
+**[Local CLI](docs/events.md#emit-cli).** For a one-way note, send a report with `agent-office emit --brief`. Use `--origin external` for a workflow checking in at the VIP deck.
+
+```bash
+agent-office emit --agent muse --session inbox-triage --origin external \
+  --state waiting_user --reason input --target "Release notes" \
+  --headline "Q4 release digest ready" --brief "Three customer threads summarized."
+```
+
+**[Remote MCP and JSON webhooks](docs/events.md#remote-mcp-and-json-webhooks).** Start the daemon with a dedicated connector port and create a connector for each workflow.
+
+```bash
+npm run daemon -- --mcp-port 47651
+# In another terminal
+node packages/cli/bin/agent-office.mjs mcp-connector create "Build bot" --agent build-bot
+```
+
+The listener binds to loopback. For a remote sender, add `--mcp-host reports.example.org` when starting the daemon and point an HTTPS reverse proxy **only** at the connector port. Keep the printed URLs private. Give the sender its MCP URL or use its webhook for [JSON reports](docs/events.md#send-a-report). Revoke access in **Settings → Remote connectors** or with `agent-office mcp-connector revoke <id>`.
+
 ## Customizing & generating your own characters
 
 The repository ships with the bundled cozy office and eight animal species in `packages/ui/art-preview`. If you want to change the office, tweak settings, replace a character, or **generate your own animal or human colleagues using copy-pasteable image-generation prompts** (3×3 cut-out rig atlas + pixel-aligned garment mask), read [docs/customizing.md](docs/customizing.md).
@@ -54,8 +97,8 @@ The repository ships with the bundled cozy office and eight animal species in `p
 | understand the product | [docs/overview.md](docs/overview.md) |
 | customize the office or generate your own character set | [docs/customizing.md](docs/customizing.md) |
 | know exactly what it reads, stores and sends | [docs/data-access.md](docs/data-access.md), [docs/privacy-security.md](docs/privacy-security.md), [docs/storage.md](docs/storage.md) |
-| see how usage, subscription limits and costs are calculated | [docs/usage-and-cost.md](docs/usage-and-cost.md) |
-| connect a script or cron job | [docs/events.md](docs/events.md) |
+| see how subscription limits and token counts are collected and displayed | [docs/usage-and-cost.md](docs/usage-and-cost.md) |
+| connect a script, cron job, MCP client or webhook | [docs/events.md](docs/events.md) |
 | draw a character or room pack | [docs/packs.md](docs/packs.md), [CONTRIBUTING.md](CONTRIBUTING.md) |
 | browse every document | [docs/index.md](docs/index.md) |
 

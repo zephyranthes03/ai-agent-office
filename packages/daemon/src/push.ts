@@ -95,6 +95,7 @@ export function vapidAuthorization(endpoint: string, key: { privateKey: KeyObjec
 
 export type PushDeps = {
   store: Store;
+  pruneExpired: () => void;
   now: () => number;
   log: (line: string) => void;
   /** The network (tests pass their own push service). */
@@ -121,6 +122,7 @@ export class PushSender {
   async send(payload: unknown, topic: string): Promise<void> {
     let rows: PushSubscriptionRow[];
     try {
+      this.deps.pruneExpired();
       rows = this.deps.store.pushSubscriptions();
     } catch (error) {
       this.deps.log(`push_read_failed ${(error as Error).name}`);

@@ -9,6 +9,9 @@ const COMMON: Record<string, string> = {
   session_shutdown: "SessionEnd",
   agent_start: "UserPromptSubmit",
   tool_execution_start: "PreToolUse",
+  PreToolUse: "PreToolUse",
+  PostToolUse: "PostToolUse",
+  PostToolUseFailure: "PostToolUseFailure",
 };
 
 export const piMapper: Mapper = createMapper(descriptor, (event, base, classOf) => {

@@ -1,9 +1,9 @@
-// The weather outside the office's window (the design handoff 2026-11-10-office-weather §3, with the
+// The office status reported on the panel (the design handoff 2026-11-10-office-weather §3, with the
 // owner's rules of 2026-11-13), from what the office already knows, first rule first: rain while a
 // session needs the owner (an approval or input wait, a failed or lost turn, a missed scheduled run),
 // cloud while a turn runs long, night once nobody is in the office itself (everyone gone home or on a
-// waiting room bench, where the quiet ones sit too, or no session at all), and clear otherwise — work
-// going well and rest alike. Only the view outside changes; the room and its light stay as they are.
+// lounge seat, or no session at all), and clear otherwise — work
+// going well and rest alike. This is independent of the studio artwork.
 import type { Office } from "./model.ts";
 
 export const WEATHERS = ["clear", "cloudy", "rain", "dark"] as const;

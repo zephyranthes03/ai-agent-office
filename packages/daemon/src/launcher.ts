@@ -2,8 +2,9 @@
 // and the two signs the launcher leaves in logs/ (it prints nothing, so these are all there is):
 // `launcher-target-missing` when nothing could run the hook, `launcher-fallback-node` when a Node
 // from the agent's PATH ran it instead of the one it was installed with.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
+import { readSmallText } from "./files.ts";
 import type { Paths } from "./files.ts";
 
 /** The values our launcher script fixes (it is ours: `name='value'` lines with shell quoting). */
@@ -24,12 +25,14 @@ export type { HookWarning };
 
 /** `lastSignalMs`: when the last signal from any hook was observed, null when none ever was. */
 export function hookWarning(paths: Paths, lastSignalMs: number | null): HookWarning | null {
-  const marker = statSync(join(paths.logs, MISSING_MARKER), { throwIfNoEntry: false });
+  const logs = lstatSync(paths.logs, { throwIfNoEntry: false });
+  const entryStat = logs?.isDirectory() ? lstatSync(join(paths.logs, MISSING_MARKER), { throwIfNoEntry: false }) : undefined;
+  const marker = entryStat?.isFile() ? entryStat : undefined;
   if (marker !== undefined && (lastSignalMs === null || marker.mtimeMs > lastSignalMs)) return { code: "hooks-not-delivered", since: marker.mtime.toISOString() };
-  const launcher = launcherPath(paths);
-  if (!existsSync(launcher)) return null;
-  const { node, entry } = launcherTargets(readFileSync(launcher, "utf8"));
-  // A launcher that is not ours is doctor's business, not a warning on every screen.
+  // Doctor reports unsafe, unreadable or foreign launchers. Only inspect a trusted file here.
+  const script = readSmallText(launcherPath(paths));
+  if (typeof script !== "string") return null;
+  const { node, entry } = launcherTargets(script);
   if (node === null || entry === null) return null;
   if (!existsSync(node) || !existsSync(entry)) return { code: "launcher-target-missing", since: marker?.mtime.toISOString() ?? null };
   return null;

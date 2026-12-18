@@ -31,8 +31,10 @@ export function drainSpool(dir: string, deps: DrainDeps): void {
   for (const bad of quarantined) deps.log(`spool_file_quarantined ${bad.reason}`);
   // All files are one batch: the reducer sorts it by observation time, so an agent's file drained after
   // another's (or an older file after a newer one) cannot make its inputs late and replay old states.
-  const batch: Prepared[] = [];
+  const candidates: Prepared[] = [];
   const done: string[] = [];
+  // Give hooks lower sequence numbers than direct reports at the same timestamp.
+  drains.sort((a, b) => Number(a.agent === EVENTS_SPOOL) - Number(b.agent === EVENTS_SPOOL));
   for (const file of drains) {
     const events = file.agent === EVENTS_SPOOL;
     let waiting = false;
@@ -45,10 +47,15 @@ export function drainSpool(dir: string, deps: DrainDeps): void {
       // `events.jsonl` holds standard events spooled by `agent-office emit`; every other file, hook envelopes.
       const prepared = events ? deps.ingestor.prepareEvent(line) : deps.ingestor.prepareEnvelope(file.agent, line);
       if ("code" in prepared) deps.log(`spool_line_rejected ${prepared.code}`);
-      else batch.push(prepared);
+      else candidates.push(prepared);
     }
     if (file.badLines > 0) deps.log(`spool_lines_unparsable ${file.badLines}`);
     if (!waiting) done.push(file.file);
+  }
+  const batch: Prepared[] = [];
+  for (const item of deps.ingestor.validateBatch(candidates)) {
+    if ("code" in item) deps.log(`spool_line_rejected ${item.code}`);
+    else batch.push(item);
   }
   if (drains.length > 0 && deps.ingestor.apply(batch)) for (const file of done) removeDrain(file);
   rotateSpool(dir, deps.nowMs);

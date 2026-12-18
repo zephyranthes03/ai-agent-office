@@ -2,6 +2,8 @@
 // SDK, another task's result), read from the tail of the transcript the hook names (the adapter's
 // transcript-metadata strategy). Pure: text in, the allowlisted keys of the newest prompt line out.
 // Message objects are never looked at; `queue-operation` lines (queued prompts) are ignored.
+import { newestJsonlObjects } from "../jsonl.ts";
+export { newestJsonlObjects } from "../jsonl.ts";
 
 /** The top-level keys this strategy may keep; everything else on a line is ignored. */
 export const TRANSCRIPT_META_KEYS = ["turnOrigin", "entrypoint", "promptSource", "permissionMode", "version", "gitBranch", "isSidechain"] as const;
@@ -12,23 +14,6 @@ export type TranscriptMeta = Partial<Record<(typeof TRANSCRIPT_META_KEYS)[number
 
 /** Keys that only a prompt line carries; tool results are `user` lines too, without them. */
 const PROMPT_KEYS = ["turnOrigin", "promptSource"] as const;
-
-/** Scan a transcript tail newest first, parsing only candidate lines and skipping incomplete JSON. */
-export function* newestJsonlObjects(content: string, needle: string): Generator<Record<string, unknown>> {
-  const lines = content.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!;
-    if (!line.includes(needle)) continue;
-    let value: unknown;
-    try {
-      value = JSON.parse(line);
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      continue;
-    }
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) yield value as Record<string, unknown>;
-  }
-}
 
 /**
  * The allowlisted keys of the newest `user` line that is a prompt (it carries `turnOrigin` or

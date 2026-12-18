@@ -317,42 +317,42 @@
         "rect": {
           "x": 8,
           "y": 1869,
-          "width": 279,
-          "height": 243
+          "width": 266,
+          "height": 248
         },
         "crop": {
           "x": 0,
           "y": 0,
-          "width": 371,
-          "height": 323
+          "width": 354,
+          "height": 330
         }
       },
       "tiredClosed": {
         "rect": {
-          "x": 295,
+          "x": 282,
           "y": 1869,
-          "width": 279,
-          "height": 243
+          "width": 266,
+          "height": 248
         },
         "crop": {
           "x": 0,
           "y": 0,
-          "width": 371,
-          "height": 323
+          "width": 354,
+          "height": 330
         }
       },
       "blank": {
         "rect": {
-          "x": 582,
+          "x": 556,
           "y": 1869,
-          "width": 279,
-          "height": 243
+          "width": 266,
+          "height": 248
         },
         "crop": {
           "x": 0,
           "y": 0,
-          "width": 371,
-          "height": 323
+          "width": 354,
+          "height": 330
         }
       }
     }

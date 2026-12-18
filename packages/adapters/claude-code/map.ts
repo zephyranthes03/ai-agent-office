@@ -20,8 +20,6 @@ function mapNotification(event: HookEvent, base: SignalBase): Signal[] {
 
 export const claudeCodeMapper: Mapper = createMapper(descriptor, (event, base) => {
   switch (event.hook_event_name) {
-    case "PostToolUseFailure":
-      return toolFinished(event, base, false, false);
     case "PermissionDenied":
       return toolFinished(event, base, false, true);
     case "StopFailure":

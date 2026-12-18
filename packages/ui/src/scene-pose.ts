@@ -1,7 +1,8 @@
 // Sample one colleague’s upper-body routine, face and planted feet for the current frame.
 import { clamp, distance, ease, purposeful, ROUTINE_RELEASE_S, SPEED, supportDuration } from "./colleague-motion.ts";
 import type { Colleague } from "./colleague-motion.ts";
-import { neutralPose, samplePose } from "./motion.ts";
+import { seedUnit } from "./seed.ts";
+import { neutralPose, samplePose, STRIDE } from "./motion.ts";
 import type { Behavior } from "./motion.ts";
 import type { Rigs } from "./rig.ts";
 import { placeFeet } from "./scene-layout.ts";
@@ -17,13 +18,13 @@ const CLOUD_OUT_S = 0.4;
 /** The pose values a routine moves (the upper body, the gaze and the eyes); the feet stay with the walk. */
 const UPPER_BODY = ["bodyY", "bodyAngle", "headY", "headAngle", "nearArmAngle", "farArmAngle", "lookX", "blink"] as const;
 
-export function advancePose(c: Colleague, home: Seat, peer: Colleague | undefined, h: number, rigs: Rigs | null, step: number) {
+export function advancePose(c: Colleague, home: Seat, peer: Colleague | undefined, h: number, rigs: Rigs | null, step: number, still: boolean) {
   const actor = c.data;
   const walkingNow = c.phase === "travel" && c.path !== null;
   const conversation = c.phase === "chat" && peer?.phase === "chat";
   // Paws go on the keys only once it sits at its own laptop; on the way it is not typing.
   const workingPose = c.phase === "work" && distance(c, home) < 0.5 && c.room === "work";
-  let behavior: Behavior = workingPose ? "work" : c.mode === "work" ? "wait" : c.phase === "window" ? "window" : conversation ? "chat" : c.needsHelp ? "help" : c.mode === "unknown" ? "unknown" : c.phase === "loiter" || c.phase === "meeting" || c.phase === "meeting-ready" ? "look" : "rest";
+  let behavior: Behavior = workingPose ? "work" : c.mode === "work" ? "wait" : conversation ? "chat" : c.needsHelp ? "help" : c.mode === "unknown" ? "unknown" : c.phase === "loiter" || c.phase === "meeting" || c.phase === "meeting-ready" ? "look" : "rest";
   if (walkingNow) behavior = "walk";
   const speaking = conversation && peer !== undefined && Math.floor(c.phaseTime / 2) % 2 === (c.id < peer.id ? 0 : 1);
   const temperament = TEMPERAMENTS[actor.species];
@@ -32,22 +33,34 @@ export function advancePose(c: Colleague, home: Seat, peer: Colleague | undefine
   let pose = samplePose({ time: c.time, seed: c.id, behavior, speaking, distance: c.gaitDistance, movement: walkingNow ? clamp(c.speed / SPEED) : 1, gait });
   // A routine replaces the behaviour's upper-body motion; the feet stay as they are. One cut short
   // (a new turn, a state change) fades out instead, while the new plan already runs.
-  if (c.release !== null && (step === 0 || c.routineFrame !== null)) c.release = null;
   let routine = c.routineFrame;
-  if (c.routineFrame !== null) for (const key of UPPER_BODY) pose[key] = 0;
-  else if (c.release !== null) {
-    const hold = 1 - ease(c.release.age / ROUTINE_RELEASE_S), frame = c.release.frame;
-    for (const key of UPPER_BODY) pose[key] *= 1 - hold;
+  if (routine !== null) {
+    const carrying = routine.kind === "depart-satchel" || routine.kind === "tidy-walk-carry";
+    if (!carrying || !walkingNow) {
+      const mix = routine.studio?.mix ?? 1;
+      for (const key of UPPER_BODY) pose[key] *= 1 - mix;
+    } else if (routine.kind === "depart-satchel" && routine.studio) {
+      const cycle = Math.PI * 2 * (c.gaitDistance / (STRIDE * gait.stride) + seedUnit(c.id, "gait"));
+      const movement = clamp(c.speed / SPEED);
+      pose.nearArmAngle = (-.32 + .16 * Math.sin(cycle)) * movement;
+      routine.studio.swing = movement * .18 * Math.sin(cycle - .65);
+    }
+  } else if (c.release !== null) {
+    const hold = 1 - ease(c.release.age / ROUTINE_RELEASE_S), { frame, pose: from } = c.release;
     const poseDelta = { ...frame.poseDelta };
-    for (const key of UPPER_BODY) poseDelta[key] *= hold;
-    // A carried cup lowers with the releasing arm. A plan that removes the
-    // cup still removes it immediately; releasing must never resurrect it.
-    const prop = frame.prop?.kind === "cup"
-      ? c.heldProp === "cup" ? { ...frame.prop, lift: frame.prop.lift * hold, tilt: frame.prop.tilt * hold } : null
-      : frame.prop;
-    routine = { ...frame, poseDelta, handMix: frame.handMix * hold, progress: Math.max(frame.progress, 1 - 0.12 * hold), prop };
-    c.release.age += step;
-    if (c.release.age >= ROUTINE_RELEASE_S) c.release = null;
+    for (const key of UPPER_BODY) {
+      pose[key] += ((frame.studio && from ? from[key] : 0) - pose[key]) * hold;
+      poseDelta[key] *= hold;
+    }
+    if (frame.studio) {
+      // Retain the original grip and contact targets throughout an interruption.
+      routine = { ...frame, poseDelta, studio: { ...frame.studio, mix: frame.studio.mix * hold } };
+    } else {
+      const prop = frame.prop?.kind === "cup"
+        ? c.heldProp === "cup" ? { ...frame.prop, lift: frame.prop.lift * hold, tilt: frame.prop.tilt * hold } : null
+        : frame.prop;
+      routine = { ...frame, poseDelta, handMix: frame.handMix * hold, progress: Math.max(frame.progress, 1 - .12 * hold), prop };
+    }
   }
   if (c.phase === "stop" && c.stop?.stage === "look") {
     // Looking about on a stroll; a colleague holding its paw up looks ahead instead of turning to the viewer.
@@ -58,7 +71,7 @@ export function advancePose(c: Colleague, home: Seat, peer: Colleague | undefine
   // A long turn keeps its authored body posture. A readable speech bubble
   // outside the character carries fatigue; the face remains its normal one.
   const tiredTo = actor.long === true && workingPose ? 1 : 0;
-  c.fatigue = step === 0 ? tiredTo : tiredTo > c.fatigue ? Math.min(tiredTo, c.fatigue + step / FATIGUE_S) : Math.max(tiredTo, c.fatigue - step / FATIGUE_S);
+  c.fatigue = still ? tiredTo : tiredTo > c.fatigue ? Math.min(tiredTo, c.fatigue + step / FATIGUE_S) : Math.max(tiredTo, c.fatigue - step / FATIGUE_S);
   const fatigue = ease(c.fatigue);
   if (fatigue > 0) {
     const t = temperament.tired;
@@ -69,8 +82,9 @@ export function advancePose(c: Colleague, home: Seat, peer: Colleague | undefine
   }
   // A colleague that needs the owner holds a paw up wherever it stands or sits, a still pose rather
   // than a signal in motion, and lowers it to walk; a still scene shows it at once.
-  const raiseTo = c.needsHelp && !walkingNow ? 1 : 0;
-  c.raise = step === 0 ? raiseTo : raiseTo > c.raise ? Math.min(raiseTo, c.raise + step / RAISE_S) : Math.max(raiseTo, c.raise - step / RAISE_S);
+  const raiseTo = c.needsHelp && !walkingNow && !c.carryingTool ? 1 : 0;
+  if (c.raise === 0 && raiseTo === 1) c.raiseFrom = routine?.handMode ?? null;
+  c.raise = still ? raiseTo : raiseTo > c.raise ? Math.min(raiseTo, c.raise + step / RAISE_S) : Math.max(raiseTo, c.raise - step / RAISE_S);
   if (walkingNow) {
     rigs?.projectGait(pose, actor.species, c.tangent, c.direction);
     for (const key of ["nearFoot", "farFoot"] as const) {
@@ -105,9 +119,7 @@ export function advancePose(c: Colleague, home: Seat, peer: Colleague | undefine
     placeFeet(pose, c.fromPose ?? neutralPose(), neutralPose(), c.phaseTime / duration, 0.025);
   } else if (c.phase === "sip-settle" || c.phase === "stop-settle") placeFeet(pose, c.fromPose ?? neutralPose(), neutralPose(), c.phaseTime / 0.55, 0.025);
   else if (c.phase === "portal" || c.phase === "exit") pose = neutralPose();
-  // No signal: still where it stays or sits (a bench seats it as resting), eyes open and gone far off
-  // (never asleep), the arms loose; nothing breathes or blinks. On its way to the bench it walks like
-  // anyone, feet planted.
+  // No signal: still in the office, eyes open and gone far off, arms loose.
   const blank = actor.state === "unknown" && (c.phase === "stay" || c.phase === "rest") && c.path === null;
   if (blank) {
     const b = temperament.blank;
@@ -119,7 +131,7 @@ export function advancePose(c: Colleague, home: Seat, peer: Colleague | undefine
     pose.farArmAngle = b.arms * 0.8;
   }
   const cloudTo = blank ? 1 : 0;
-  c.cloud = step === 0 ? cloudTo : cloudTo > c.cloud ? Math.min(1, c.cloud + step / CLOUD_IN_S) : Math.max(0, c.cloud - step / CLOUD_OUT_S);
+  c.cloud = still ? cloudTo : cloudTo > c.cloud ? Math.min(1, c.cloud + step / CLOUD_IN_S) : Math.max(0, c.cloud - step / CLOUD_OUT_S);
   c.lastPose = pose;
-  return { pose, walkingNow, workingPose, work: behavior === "work", routine, face: blank ? "blank" as const : null, shoulderDrop: temperament.tired.shoulder * fatigue };
+  return { pose, walkingNow, workingPose, work: behavior === "work", routine, face: blank ? "blank" as const : c.mode === "hold" ? "puzzled" as const : null, shoulderDrop: temperament.tired.shoulder * fatigue };
 }

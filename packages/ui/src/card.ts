@@ -1,8 +1,5 @@
-// The pinned card of the selected session: its facts, the owner's note editor, and the card's one
-// action. On the computer that action brings the session's window forward or opens it again (the
-// daemon does it; it never answers the agent), and an opened session in a turn waiting for nothing
-// can be sent home from the office; on the viewer the card says which computer to go to and what to
-// run there. The page's state is read when it is used, as it is then, also after each request.
+// The pinned session's header, briefs, desktop or viewer actions and note editor.
+import { createBriefs, type Dismissed } from "./briefs-ui.ts";
 import { currentToken, viewerMode } from "./client.ts";
 import { byId, el } from "./dom.ts";
 import { facts, stateLabel, toolLine } from "./format.ts";
@@ -13,17 +10,23 @@ import { pill, portrait, star } from "./widgets.ts";
 import type { PortraitUrl } from "./widgets.ts";
 
 /** What the page holds about the selection. */
-export type CardState = { selectedId: string | null; selectedLast: SessionView | null; office: Office; notes: Notes; cast: Cast };
+export type CardState = { selectedId: string | null; selectedLast: SessionView | null; office: Office; notes: Notes; cast: Cast; screenShare: boolean };
 
 export type CardDeps = {
   state: () => CardState;
   now: () => number;
   portraitUrl: PortraitUrl;
   closeDetail: () => void;
+  dismissed?: Dismissed;
 };
 
 /** An "open session" result as the card shows it, for the session it belongs to; its words are read when shown, in the language shown then. */
 export type Opened = { id: string; text: () => string; command: string | null };
+
+function openHttpError(status: number): string {
+  const words = t().card;
+  return status === 409 ? words.alreadyOpening : status === 401 ? words.accessEnded : words.openFailed(status);
+}
 
 /** What the card says about an open: what worked, else why nothing could. */
 export function openMessage(means: string | null, reason: string | null, active: boolean): string {
@@ -31,21 +34,48 @@ export function openMessage(means: string | null, reason: string | null, active:
   if (means !== null) return words.opened[means] ?? words.openedOther;
   if (reason === "ssh") return words.openSsh;
   if (reason === "unsupported") return words.openUnsupported;
+  // A desktop notification can also report a failed request in the fragment's reason.
+  if (reason === "unreachable") return t().app.daemonUnreachable;
+  const http = /^http_([1-5]\d\d)$/.exec(reason ?? "");
+  if (http) return openHttpError(Number(http[1]));
   return active ? words.windowNotFound : words.reopenFailed;
 }
 
 export function createCard(deps: CardDeps) {
   const { state, now } = deps;
+  const briefs = createBriefs(now, deps.dismissed);
+  const header = el("div", "detail-header");
+  const details = byId<HTMLDetailsElement>("session-details");
+  const readOnlyFacts = el("div");
+  // Keep the editor and actions mounted through stream updates so focus and drafts survive.
+  byId("detail-content").replaceChildren(header, byId("detail-briefs"), readOnlyFacts, byId("detail-actions"), details);
+  let shownSession: string | null = null;
   /** The last "open session" result; the id of an open still running. */
   let opened: Opened | null = null;
   let opening: string | null = null;
+  let generation = 0;
   /** The note editor follows the selected session; it is filled when the selection changes, not on every update, so typing is kept. */
   let editing: string | null = null;
+  let sharing = false;
   /** The session and state the send-home note was written for (a failed attempt's message stays until either changes). */
   let sendHomeShown = "";
   // The viewer (phone, tablet): which computer this is, and the resume command per session.
   let machine: string | null = null;
   const continueCommands = new Map<string, string | null>();
+
+  // A response can outlive both a change of privacy and a new request for the same session.
+  function clearCommands(): void {
+    generation++;
+    opening = null;
+    opened = null;
+    continueCommands.clear();
+    byId("open-command").hidden = true;
+    byId("open-command-text").textContent = "";
+    const command = document.getElementById("continue-command");
+    if (command !== null) command.textContent = "";
+  }
+
+  const canShowCommands = (request: number) => request === generation && !state().screenShare;
 
   function fact(label: string, value: string, note?: string): HTMLDivElement {
     const node = el("div", "fact");
@@ -55,9 +85,14 @@ export function createCard(deps: CardDeps) {
   }
 
   function renderDetail(): void {
-    const { selectedId, selectedLast, office } = state();
-    if (selectedId === null || selectedLast === null) return;
-    const view = office.all.find((item) => item.id === selectedId) ?? selectedLast;
+    const { selectedId, selectedLast, office, screenShare } = state();
+    if (selectedId === null || selectedLast === null) {
+      if (shownSession !== null) briefs.clear();
+      shownSession = null;
+      return;
+    }
+    const current = office.all.find((item) => item.id === selectedId);
+    const view = current ?? selectedLast;
     const gone = !office.present.some((item) => item.id === selectedId);
     byId("detail-panel").style.setProperty("--identity-color", view.identity.color);
     const hero = el("div", "detail-hero");
@@ -74,29 +109,47 @@ export function createCard(deps: CardDeps) {
     const children: HTMLElement[] = [hero, status];
     // The owner's memo shows on the card only, never on the name tag.
     if (view.note?.description) children.push(el("p", "detail-memo", view.note.description));
+    header.replaceChildren(...children);
+    // A departed session can keep its identity on the pinned card, never its old excerpts.
+    const stack = screenShare ? [] : current?.event.briefs ?? [];
+    briefs.render(selectedId, stack, current?.event.lifecycle === "active" && current.event.waiting_on?.reason !== "approval");
+    details.hidden = viewerMode || view.standIn;
+    if (shownSession !== selectedId) {
+      details.open = stack.length === 0;
+      byId("detail-panel").scrollTop = 0;
+      shownSession = selectedId;
+    }
     // The tool line keeps its place (and height) whether or not a tool is running, so the card never jumps.
     const tool = toolLine(view);
     const toolNode = el("p", "detail-target");
     toolNode.append(el("span", "detail-target-label", tool.label), el("strong", undefined, tool.value));
-    children.push(toolNode, list);
-    if (gone) children.push(el("p", "departure-note", view.standIn ? t().card.taskGone : t().card.sessionGone));
-    children.push(el("p", "detail-note", view.standIn ? t().schedules.manageNote : t().card.sessionNote));
-    byId("detail-content").replaceChildren(...children);
+    const rest: HTMLElement[] = [toolNode, list];
+    if (gone) rest.push(el("p", "departure-note", view.standIn ? t().card.taskGone : t().card.sessionGone));
+    rest.push(el("p", "detail-note", view.standIn ? t().schedules.manageNote : t().card.sessionNote));
+    readOnlyFacts.replaceChildren(...(details.hidden ? rest : []));
+    byId("detail-facts").replaceChildren(...(details.hidden ? [] : rest));
     renderOpen();
   }
 
   function renderEditor(): void {
-    const { selectedId, selectedLast, office, notes } = state();
+    const { selectedId, selectedLast, office, notes, screenShare } = state();
     const form = byId("note-editor");
     // A scheduled task's stand-in has no session to keep a note on.
-    const isTask = selectedId !== null && (office.all.find((item) => item.id === selectedId) ?? selectedLast)?.standIn === true;
+    const view = office.all.find((item) => item.id === selectedId) ?? selectedLast;
+    const isTask = selectedId !== null && view?.standIn === true;
     form.hidden = viewerMode || selectedId === null || isTask;
-    if (selectedId === editing || selectedId === null || isTask) return;
-    editing = selectedId;
+    if (selectedId === null || isTask) return;
+    // An ordinary session can also lack a title. Only settings decides when to restore the memo.
+    if (selectedId === editing && screenShare === sharing) return;
+    sharing = screenShare;
     const note = Object.hasOwn(notes, selectedId) ? notes[selectedId]! : null;
     // The field holds the name as it is shown: the owner's name, else the automatic one (the project).
     byId<HTMLInputElement>("note-nickname").value = note?.nickname ?? automaticName(selectedId);
-    byId<HTMLInputElement>("note-description").value = note?.description ?? "";
+    const description = byId<HTMLInputElement>("note-description");
+    description.disabled = screenShare;
+    description.value = screenShare ? "" : (note?.description ?? "");
+    if (selectedId === editing) return;
+    editing = selectedId;
     byId<HTMLInputElement>("note-watched").checked = note?.watched === true;
     byId<HTMLInputElement>("note-alert").checked = note?.alert_on_rest === true;
     speciesChoices(selectedId);
@@ -137,7 +190,8 @@ export function createCard(deps: CardDeps) {
     const body = {
       // The automatic name (or nothing) means no name of the owner's: it follows the project again.
       nickname: typed === automaticName(id) ? null : typed,
-      description: byId<HTMLInputElement>("note-description").value,
+      // A delayed save arriving after sharing ends must not clear a memo the editor never saw.
+      description: sharing ? undefined : byId<HTMLInputElement>("note-description").value,
       watched: byId<HTMLInputElement>("note-watched").checked,
       alert_on_rest: byId<HTMLInputElement>("note-alert").checked,
       species: byId<HTMLSelectElement>("note-species").value || null,
@@ -151,7 +205,7 @@ export function createCard(deps: CardDeps) {
   function renderOpen(): void {
     renderEditor();
     if (viewerMode) return renderContinue();
-    const { selectedId, selectedLast, office } = state();
+    const { selectedId, selectedLast, office, screenShare } = state();
     const shown = opened !== null && opened.id === selectedId ? opened : null;
     const button = byId<HTMLButtonElement>("open-session");
     button.setAttribute("aria-busy", String(opening !== null && opening === selectedId));
@@ -161,9 +215,9 @@ export function createCard(deps: CardDeps) {
     const result = byId("open-result");
     result.hidden = shown === null;
     result.textContent = shown?.text() ?? "";
-    const command = byId("open-command");
-    command.hidden = shown?.command == null;
-    byId("open-command-text").textContent = shown?.command ?? "";
+    const command = screenShare ? null : shown?.command;
+    byId("open-command").hidden = command == null;
+    byId("open-command-text").textContent = command ?? "";
     const view = office.present.find((item) => item.id === selectedId);
     byId("send-home").hidden = view === undefined || !canSendHome(view);
     if (view !== undefined && sendHomeShown !== view.id + view.event.state) {
@@ -188,30 +242,35 @@ export function createCard(deps: CardDeps) {
 
   /** The viewer's card: which computer to go to, and the command that continues the session there. */
   function renderContinue(): void {
-    const { selectedId: id, office } = state();
+    const { selectedId: id, office, screenShare } = state();
     byId("continue-here").hidden = id === null;
     if (id === null) return;
     const active = office.present.some((view) => view.id === id);
     byId("continue-text").textContent = t().card.continueThere(machine ?? t().card.computer, active);
-    const command = continueCommands.get(id);
+    const command = screenShare ? null : continueCommands.get(id);
     byId("continue-command").textContent = command ?? "";
     byId("continue-command").hidden = command == null;
-    if (!continueCommands.has(id)) loadContinue(id).catch((error: unknown) => {
-      continueCommands.delete(id);
+    if (screenShare || continueCommands.has(id)) return;
+    const request = generation;
+    loadContinue(id, request).catch((error: unknown) => {
+      if (request === generation) continueCommands.delete(id);
       console.warn("agent-office: resume command unreachable", error);
     });
   }
 
-  async function loadContinue(id: string): Promise<void> {
+  async function loadContinue(id: string, request: number): Promise<void> {
     continueCommands.set(id, null);
     const reply = await fetch(`/v1/sessions/${encodeURIComponent(id)}/resume`, { headers: { authorization: `Bearer ${currentToken() ?? ""}` }, cache: "no-store" });
+    if (!canShowCommands(request)) return;
     if (!reply.ok) {
       // Tried again the next time the card opens.
       continueCommands.delete(id);
       console.warn(`agent-office: resume command HTTP ${reply.status}`);
       return;
     }
-    continueCommands.set(id, ((await reply.json()) as { command: string | null }).command);
+    const { command } = (await reply.json()) as { command: string | null };
+    if (!canShowCommands(request)) return;
+    continueCommands.set(id, command);
     if (state().selectedId === id) renderContinue();
   }
 
@@ -225,27 +284,32 @@ export function createCard(deps: CardDeps) {
 
   async function openSelected(): Promise<void> {
     const { selectedId: id, office } = state();
-    if (id === null || opening !== null) return;
+    if (id === null || opening !== null || briefs.confirmSessionLink()) return;
+    const request = generation;
     const active = office.present.some((view) => view.id === id);
     opening = id;
     byId("copy-command").textContent = t().page.copy;
     renderOpen();
     try {
       const reply = await fetch(`/v1/sessions/${encodeURIComponent(id)}/open`, { method: "POST", headers: { authorization: `Bearer ${currentToken() ?? ""}` }, cache: "no-store" });
+      if (request !== generation) return;
       if (reply.ok) {
         const result = (await reply.json()) as { means: string | null; reason: string | null; command: string | null };
-        opened = { id, text: () => openMessage(result.means, result.reason, active), command: result.command };
+        if (request !== generation) return;
+        const { means, reason } = result;
+        opened = { id, text: () => openMessage(means, reason, active), command: state().screenShare ? null : result.command };
       } else {
         const status = reply.status;
-        const text = () => (status === 409 ? t().card.alreadyOpening : status === 401 ? t().card.accessEnded : t().card.openFailed(status));
-        opened = { id, text, command: null };
+        opened = { id, text: () => openHttpError(status), command: null };
       }
     } catch (error) {
       console.warn("agent-office: open session failed", error);
-      opened = { id, text: () => t().app.daemonUnreachable, command: null };
+      if (request === generation) opened = { id, text: () => t().app.daemonUnreachable, command: null };
     } finally {
-      opening = null;
-      renderOpen();
+      if (request === generation) {
+        opening = null;
+        renderOpen();
+      }
     }
   }
 
@@ -283,6 +347,20 @@ export function createCard(deps: CardDeps) {
 
   return {
     renderDetail,
+    setSettings: briefs.setSettings,
+    setControls: briefs.setControls,
+    clearCommands,
+    clearDetail() {
+      editing = null;
+      clearCommands();
+      shownSession = null;
+      briefs.clear();
+      header.replaceChildren();
+      readOnlyFacts.replaceChildren();
+      byId("detail-facts").replaceChildren();
+      byId<HTMLInputElement>("note-nickname").value = "";
+      byId<HTMLInputElement>("note-description").value = "";
+    },
     renderOpen,
     relabel,
     wire,
@@ -291,7 +369,7 @@ export function createCard(deps: CardDeps) {
     machine: () => machine,
     /** An open the desktop app already did before it showed the card (`#…&opened=`). */
     setOpened: (result: Opened) => {
-      opened = result;
+      opened = state().screenShare ? { ...result, command: null } : result;
     },
   };
 }

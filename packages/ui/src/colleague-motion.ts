@@ -16,10 +16,10 @@ import { makePath, plannerFor, pointAt, waitingPlannerFor } from "./paths.ts";
 import type { Path, Planner, Point } from "./paths.ts";
 import { chooseRoutine } from "./routines.ts";
 import { TOOL_OF } from "./workstation.ts";
-import type { PropKind, RoutineChoice, RoutineContext, RoutineFrame, RoutineKind } from "./routines.ts";
+import type { HandMode, PropKind, RoutineChoice, RoutineContext, RoutineFrame, RoutineKind } from "./routines.ts";
 import { seedUnit } from "./seed.ts";
-import { geometry, roomDoor, seatById, waitingGeometry, waitingSurface, workSurface } from "./space.ts";
-import type { RoomName, Seat, Support } from "./space.ts";
+import { EXIT, foldedExit, loungeStart, roomDoor, seatById, waitingGeometry, waitingSurface, workSurface } from "./space.ts";
+import type { Geometry, RoomName, Seat, Support } from "./space.ts";
 import { boutSteps, planStop, survey, TEMPERAMENTS } from "./temperament.ts";
 import type { StopPlan } from "./temperament.ts";
 
@@ -36,6 +36,10 @@ const STOP_BEFORE_END = 70;
 /** A routine cut short fades out over this long instead of vanishing. */
 export const ROUTINE_RELEASE_S = 0.4;
 const TURN = 1.05;
+const TURN_SETTLE = .35;
+const STAND = .7;
+const SETTLE = .85;
+const handoffSpeed = (length: number) => Math.max(WORK_SPEED, Math.min(H * .85, length / 5));
 /** A colleague passes a door in this long: fading out at one, fading in at the other. */
 export const DOOR_S = 0.35;
 export const clamp = (x: number) => Math.max(0, Math.min(1, x));
@@ -45,32 +49,44 @@ export const ease = (x: number) => {
 };
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 export const heightOf = (species: Species) => H * (species === "bird" ? 0.93 : 1);
-/** A desk seat faces its desk's centre; a bench faces the room's front. */
+/** Face the centre of the assigned desk. */
 export const workDirection = (seat: Seat) => seat.direction ?? (seat.x < 0 ? 1 : -1);
 /** How long a body half way onto or off a cushion takes to finish that when its plan is cancelled. */
 const SEAT_RECOVERY_S = 0.7;
 /** Physical support alone scales an in-place transition; state and activity clocks are unchanged. */
 export const supportDuration = (support: Support | null, seconds: number) => seconds * (support === null ? 1 : 1.25);
 
-/** Why a colleague is in the waiting room: it only opened (no prompt yet), or it is on its way home. */
+/** An arrival uses a lounge seat. A departure goes straight to the visible door. */
 export type WaitingPhase = "arrival" | "departure";
 /** `elapsed`: seconds in this state when the daemon knows it (its `since` for waits, failures and finished turns). */
-/** `waiting`: on a bench in the waiting room (`seat` is a bench): arriving sessions stay until their first prompt, departing ones leave through the front door. */
+/** Departures keep their physical origin in the scene and have no assigned seat. */
 /** `long`: its turn is on the daemon's `long` list (a turn running long): at its laptop it works on, tired. */
-export type SceneActor = { id: string; species: Species; identity: Identity; state: State; lifecycle: "active" | "ended"; seat: string; faded: boolean; waiting?: WaitingPhase; elapsed?: number; long?: boolean };
-/** `stay`: at its place without a routine (asking for help, waiting on its own work, failed or quiet); the pose follows its mode. `stop-settle` and `stop`: a stop on a stroll. */
-export type Phase = "work" | "stand" | "align-stand" | "travel" | "turn" | "turn-settle" | "settle" | "rest" | "stay" | "window" | "loiter" | "meeting" | "meeting-ready" | "chat" | "sip-settle" | "sip" | "stop-settle" | "stop" | "portal" | "exit" | "gone";
+export type SceneActor = { id: string; species: Species; identity: Identity; state: State; lifecycle: "active" | "ended"; faded: boolean; walkReason?: "tidy-walk"; elapsed?: number; long?: boolean }
+  & { parentId?: string | null; briefCount?: number; assistant?: boolean; projectless?: boolean }
+  & ({ seat: string; waiting?: "arrival" } | { waiting: "departure"; seat?: string });
+/** `stay`: at its place with the pose of its mode (asking for help, waiting on its own work, failed or quiet). `stop-settle` and `stop`: a stop on a stroll. */
+export type Phase = "work" | "stand" | "align-stand" | "travel" | "turn" | "turn-settle" | "settle" | "rest" | "stay" | "loiter" | "meeting" | "meeting-ready" | "chat" | "sip-settle" | "sip" | "stop-settle" | "stop" | "portal" | "exit" | "gone";
 /** A stop on a stroll: slowing down (`age` counts it), then looking about, standing still and maybe a stretch or habit. */
 export type Stop = { stage: "brake" | "look" | "still" | "habit"; plan: StopPlan; age: number };
-/** Walks with a destination: to work, to a bench, out of the door. Strolls and visits to a place are leisure. */
-export const purposeful = (intent: Intent): boolean => intent === "return-work" || intent === "return-wait" || intent === "exit";
-export type Place = Point & { id: string; room: RoomName; kind: "rest" | "window" | "chat" | "wander" | "desk" | "wait" | "door"; wing: number; desk?: string | null; lookDir?: number; sill?: Point; support?: Support };
-export type Places = { rest: Place[]; window: Place[]; wander: Place[]; groups: { id: string; points: [Place, Place] }[] };
-export type Intent = "activity" | "return-work" | "return-wait" | "exit" | null;
+/** Going to an assigned seat or out of the door is independent of strolling. */
+export const purposeful = (intent: Intent): boolean => intent !== null && intent !== "activity";
+export type Place = Point & { id: string; room: RoomName; kind: "rest" | "chat" | "wander" | "board" | "desk" | "wait" | "door" | "pantry"; direction?: number; wing: number; desk?: string | null; support?: Support };
+export type Places = { rest: Place[]; wander: Place[]; groups: { id: string; points: [Place, Place] }[] };
+export type Intent = "activity" | "return-work" | "return-rest" | "return-wait" | "brew" | "handoff" | "exit" | null;
+export type Handoff = {
+  role: "give" | "take"; peerId: string; stage: "walk" | "ready" | "exchange";
+  age: number; spot: Place; waitAge: number;
+};
 /** Passing between the rooms: walking to this room's door, fading out, fading in at the other room's door, then on to `target`. */
 export type Portal = { to: RoomName; target: Place; intent: Intent; stage: "approach" | "out" | "in"; age: number };
-/** Going home: a moment on the bench, the walk to the front door, fading out, gone. */
-export type Departure = { stage: "wait" | "approach" | "out" | "gone"; age: number };
+/** One route to the visible door. Switch local coordinates at the aisle
+ * without stopping, turning into a new arrival, or fading midway. */
+export type Departure = { stage: "approach"; age: number; lounge: boolean }
+  | { stage: "out"; age: number } | { stage: "gone"; age: number };
+type Floor = { level: number; layout: Geometry };
+// The planner uses a discrete furniture level. The aisle moves continuously.
+// Keep the original arc length for the gait, and project its aisle end each frame.
+type TravelPath = Path & { level: number; aisle?: { edge: number; distance: number; offset: number; entering: boolean } };
 export type Colleague = {
   id: string;
   data: SceneActor;
@@ -100,11 +116,16 @@ export type Colleague = {
   needsHelp: boolean;
   /** How far its near paw is up (0 to 1): held up while it waits for the owner, lowered while it walks. */
   raise: number;
-  path: (Path & { level: number }) | null;
+  /** Keep the winding of a raised paw even after the interrupted routine has faded. */
+  raiseFrom?: HandMode | null;
+  path: TravelPath | null;
   intent: Intent;
+  handoff: Handoff | null;
   portal: Portal | null;
   departure: Departure | null;
-  /** A resting colleague getting up from a desk: it does not hold still until it reaches its first place. */
+  /** The allocation reason is an event. Keep it for the whole journey. */
+  carryingTool?: boolean;
+  /** A colleague vacating a desk keeps moving until it reaches its first place. */
   leaving: boolean;
   target: Place | null;
   spot: Place | null;
@@ -140,7 +161,7 @@ export type Colleague = {
   stops: number;
   habitUsed: boolean;
   /** A routine cut short (a new turn, a state change): its last frame, fading out over ROUTINE_RELEASE_S. */
-  release: { frame: RoutineFrame; age: number } | null;
+  release: { frame: RoutineFrame; pose?: Pose; age: number } | null;
   /** How tired it looks, 0 to 1: rising while it works in a long turn, easing back after. */
   fatigue: number;
   /** How far its thought cloud has appeared, 0 to 1, while it has no signal. */
@@ -156,6 +177,19 @@ export type MotionDeps = {
   shownRows: () => number;
 };
 
+/** Allow for turning around obstacles as well as travelling the path.
+ * A short detour with two reversals can outlast a much longer straight aisle. */
+export function approachSeconds(c: Colleague, path: Path, facing: number) {
+  let direction = c.direction;
+  let seconds = supportDuration(c.support, STAND) + Math.max(1.4, path.length / handoffSpeed(path.length) + .7) + SETTLE;
+  for (const { dx } of path.segments) {
+    if (Math.abs(dx) <= .1 || Math.sign(dx) === direction) continue;
+    direction = Math.sign(dx);
+    seconds += TURN_SETTLE + TURN + STAND;
+  }
+  return seconds + (direction === facing ? 0 : TURN_SETTLE + TURN);
+}
+
 /** Each colleague's plan and step, for the scene that holds `colleagues`. */
 export function createColleagueMotion({ colleagues, finished, shownRows }: MotionDeps) {
   const homeOf = (c: Colleague): Seat => {
@@ -168,7 +202,10 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
   const basePhase = (c: Colleague): Phase => (c.mode === "work" ? "work" : (c.mode === "rest" || c.mode === "departed") && !c.needsHelp ? "rest" : "stay");
   function resetRoutine(c: Colleague): void {
     // Cut short, a routine lets go of the pose and the paws over a moment; the new plan starts at once.
-    if (c.routineFrame !== null && !c.routineFrame.done) c.release = { frame: c.routineFrame, age: 0 };
+    const frame = c.routineFrame;
+    if (frame && !frame.done && (c.routineAge < frame.duration || frame.handMode === "carry")) {
+      c.release = { frame, age: 0, ...(frame.studio && c.lastPose ? { pose: c.lastPose } : {}) };
+    }
     c.routine = null;
     c.routineFrame = null;
     c.routineAge = 0;
@@ -181,6 +218,9 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
     c.sipBrakeTime = null;
     c.resumeTime = null;
     c.stop = null;
+    c.carryingTool = false;
+    c.intent = null;
+    c.handoff = null;
     c.path = null;
     c.target = null;
     c.peerId = null;
@@ -199,13 +239,13 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
     finished().add(c.id);
     clearPlan(c);
   }
-  function startTravel(c: Colleague, path: Path & { level: number }, intent: Intent): void {
+  function startTravel(c: Colleague, path: TravelPath, intent: Intent): void {
     c.seatRecovery = null;
-    resetRoutine(c);
+    if (c.routine?.context !== "departure" && c.routine?.context !== "tidy") resetRoutine(c);
     c.sipUsed = false;
     c.sipBrakeTime = null;
     c.resumeTime = null;
-    if (intent === "return-work" || intent === "exit") c.heldProp = null;
+    if (intent !== "activity") c.heldProp = null;
     c.fromPose = c.lastPose ?? neutralPose();
     const start = pointAt(path, 0);
     c.tangent = { x: start.dx, y: start.dy };
@@ -269,7 +309,7 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
     c.contacts = {};
   }
   function enterRoutine(c: Colleague, context: RoutineContext, only: readonly RoutineKind[] | null = null): void {
-    const choice = chooseRoutine({ context, seed: c.id, visit: c.routineVisit++, previousKind: c.previousRoutine, needsHelp: c.needsHelp, hasCup: c.heldProp === "cup", only, onPaper: context === "work" && TOOL_OF[c.data.species] !== "laptop" });
+    const choice = chooseRoutine({ context, seed: c.id, visit: c.routineVisit++, previousKind: c.previousRoutine, needsHelp: c.needsHelp && context !== "tidy", hasCup: c.heldProp === "cup", only, onPaper: context === "work" && TOOL_OF[c.data.species] !== "laptop" });
     if (choice === null) return;
     c.routine = choice;
     c.routineAge = 0;
@@ -278,35 +318,33 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
   }
   /** The planner of a room as it is drawn now. */
   const plannerOf = (room: RoomName, level: number): Planner => (room === "waiting" ? waitingPlannerFor(shownRows()) : plannerFor(level));
-  /** The door a colleague leaves `room` by on its way to the other room. */
-  const doorOut = (room: RoomName, level: number) => (room === "work" ? roomDoor(workSurface(geometry(level)), "south") : roomDoor(waitingSurface(waitingGeometry(shownRows())), "north"));
-  /** The door a colleague enters `room` by, coming from the other room. */
-  const doorIn = (room: RoomName, level: number) => doorOut(room, level);
-  const doorPlace = (room: RoomName, side: "north" | "south", level: number): Place => {
-    const door = room === "work" ? roomDoor(workSurface(geometry(level)), side) : roomDoor(waitingSurface(waitingGeometry(shownRows())), side);
-    return { id: `door:${room}:${side}`, room, kind: "door", wing: 0, ...door.approach };
-  };
+  const doorPlace = (room: RoomName, layout: Geometry) => room === "work"
+    ? roomDoor(workSurface(layout), "south").approach
+    : roomDoor(waitingSurface(waitingGeometry(shownRows())), "north").approach;
+  const aisleAt = (layout: Geometry, distance: number, entering = false) =>
+    ({ edge: loungeStart(layout), distance, offset: 0, entering });
   /**
    * The way to `target` that keeps the walking body clear of the furniture. Every place has one (the
    * places are checked against the room); a colleague the room changed around walks straight to it.
    * A target in the other room: the way to this room's door, and a note to go on from the other door.
    */
-  function pathFor(c: Colleague, target: Place, level: number, intent: Intent): Path & { level: number } {
+  function pathFor(c: Colleague, target: Place, { level, layout }: Floor, intent: Intent): TravelPath {
     const planner = plannerOf(c.room, level);
     if (target.room === c.room) {
       c.portal = null;
       return { ...(planner.route(c, target) ?? makePath([c, target])), level };
     }
-    const door = doorOut(c.room, level).approach;
+    const door = doorPlace(c.room, layout);
     c.portal = { to: target.room, target, intent, stage: "approach", age: 0 };
-    return { ...(planner.route(c, door) ?? makePath([c, door])), level };
+    const path = planner.route(c, door) ?? makePath([c, door]);
+    return { ...path, level, ...(c.room === "work" && { aisle: aisleAt(layout, path.length) }) };
   }
   /** Through the door: fading out at this room's door, appearing at the other room's, then on to the target. */
-  function advancePortal(c: Colleague, dt: number, level: number): void {
+  function advancePortal(c: Colleague, dt: number, floor: Floor): void {
     const portal = c.portal!;
     portal.age += dt;
     if (portal.stage === "out" && portal.age >= DOOR_S) {
-      const gate = doorIn(portal.to, level).approach;
+      const gate = doorPlace(portal.to, floor.layout);
       c.room = portal.to;
       c.x = gate.x;
       c.y = gate.y;
@@ -329,14 +367,56 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
         c.phaseTime = 0;
         return;
       }
-      startTravel(c, pathFor(c, target, level, intent), intent);
+      const path = pathFor(c, target, floor, intent);
+      if (c.room === "work") path.aisle = aisleAt(floor.layout, path.length, true);
+      startTravel(c, path, intent);
     }
   }
-  /** Going home: from the bench to the waiting room's front door. */
-  function planExit(c: Colleague, level: number): void {
-    c.departure = { stage: "approach", age: 0 };
-    c.heldProp = null;
-    startTravel(c, pathFor(c, doorPlace("waiting", "south", level), level, "exit"), "exit");
+  function planExit(c: Colleague, { level, layout }: Floor, lounge = true): void {
+    const departure: Departure = { stage: "approach", age: 0, lounge };
+    c.portal = null;
+    c.departure = departure;
+    c.leaving = true;
+    const route = (room: RoomName, from: Point, to: Point) =>
+      plannerOf(room, level).route(from, to) ?? makePath([from, to]);
+    if (c.room === "waiting") {
+      startTravel(c, { ...route("waiting", c, EXIT), level }, "exit");
+      return;
+    }
+    const first = route("work", c, doorPlace("work", layout));
+    const aisle = aisleAt(layout, first.length);
+    const tail = lounge
+      ? route("waiting", doorPlace("waiting", layout), EXIT).points.map(p => ({ x: p.x + aisle.edge, y: p.y }))
+      : [foldedExit(layout)];
+    startTravel(c, { ...makePath([...first.points, ...tail]), level, aisle }, "exit");
+  }
+
+  /** Keep the desk end fixed and translate the lounge end with the camera.
+   * Beyond the aisle the entire remaining route moves with the door. */
+  function followDoor(c: Colleague, layout: Geometry): void {
+    if (c.room !== "work") return;
+    if (c.departure?.stage === "out") c.x = foldedExit(layout).x;
+    if (c.portal && c.portal.stage !== "approach") c.x = doorPlace("work", layout).x;
+    const path = c.path, aisle = path?.aisle;
+    if (!path || !aisle) return;
+    const edge = loungeStart(layout);
+    const progress = aisle.distance ? ease(c.pathDistance / aisle.distance) : 1;
+    const offset = (edge - aisle.edge) * (aisle.entering ? 1 - progress : progress);
+    const delta = offset - aisle.offset;
+    aisle.offset = offset;
+    if (offset || delta) c.x = pointAt(path, c.pathDistance).x + offset;
+    if (c.contacts.nearFoot) c.contacts.nearFoot.x += delta;
+    if (c.contacts.farFoot) c.contacts.farFoot.x += delta;
+    // A newly allocated outer desk can itself be beyond the expanding edge.
+    // Switch rooms only on the segment connecting the two aisle marks.
+    if (c.departure?.stage !== "approach" || !c.departure.lounge || c.pathDistance < aisle.distance || c.x < edge) return;
+    // Convert the body and planted feet at the live seam. The unscaled route
+    // is in its original coordinates, so subtract its original seam exactly once.
+    c.room = "waiting";
+    c.x -= edge;
+    if (c.contacts.nearFoot) c.contacts.nearFoot.x -= edge;
+    if (c.contacts.farFoot) c.contacts.farFoot.x -= edge;
+    c.path = { ...makePath(path.points.map(p => ({ x: p.x - aisle.edge, y: p.y }))), level: path.level };
   }
   function advance(c: Colleague, dt: number): void {
     c.phaseTime += dt;
@@ -354,7 +434,7 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
     }
     if (c.phase === "portal" || c.phase === "exit" || c.phase === "gone") return;
     if (c.phase === "stand") {
-      const duration = supportDuration(c.support, 0.7);
+      const duration = supportDuration(c.support, STAND);
       c.sit = c.fromSit * (1 - ease(c.phaseTime / duration));
       if (c.phaseTime >= duration) {
         c.sit = 0;
@@ -436,7 +516,7 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
       return;
     }
     if (c.phase === "turn-settle") {
-      if (c.phaseTime >= 0.35) {
+      if (c.phaseTime >= TURN_SETTLE) {
         c.phase = "turn";
         c.phaseTime = 0;
         c.turn = 0;
@@ -462,20 +542,23 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
     if (c.phase === "settle") {
       // From where it is to the place's seat: on a rest seat or a bench the cushion takes the body,
       // and an already seated body reassigned the same seat stays seated.
-      if (c.intent === "return-wait") c.support = homeOf(c).support ?? c.support;
+      if (c.intent === "return-wait" || c.intent === "return-rest") c.support = homeOf(c).support ?? c.support;
       else if (c.intent !== "return-work" && c.action === "rest") c.support = c.target?.support ?? c.support;
-      const duration = supportDuration(c.support, 0.85);
+      const duration = supportDuration(c.support, SETTLE);
       c.sit = c.fromSit + (c.targetSit - c.fromSit) * ease(c.phaseTime / duration);
       if (c.phaseTime >= duration) {
         c.phaseTime = 0;
         c.path = null;
         c.leaving = false;
-        if (c.intent === "return-work" || c.intent === "return-wait") c.phase = basePhase(c);
+        if (c.intent === "return-rest" || c.intent === "return-wait") c.target = null;
+        c.carryingTool = false;
+        if (c.intent === "handoff") c.phase = "meeting-ready";
+        else if (c.intent === "brew") c.phase = "loiter";
+        else if (c.intent === "return-work" || c.intent === "return-wait" || c.intent === "return-rest") c.phase = basePhase(c);
         else {
           if (c.action === "rest") c.heldProp = null;
           c.spot = c.target;
-          c.phase = c.action === "chat" ? "meeting" : c.action === "wander" ? "loiter" : c.action === "window" ? "window" : "rest";
-          if (c.action === "window" && c.target?.lookDir !== undefined) face(c, c.target.lookDir, "window");
+          c.phase = c.action === "chat" ? "meeting" : c.action === "wander" ? "loiter" : "rest";
         }
       }
       return;
@@ -483,7 +566,7 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
     if (c.phase !== "travel" || c.path === null) {
       // An activity ends after its stay at the place it went to, and its routine; one still choosing
       // a place (a chat waiting for a partner) has not started yet.
-      if (c.action !== null && c.target !== null && ["rest", "window", "loiter", "chat"].includes(c.phase) && c.phaseTime >= c.dwell && (c.routine === null || c.routineAge >= c.routine.duration)) finish(c);
+      if (c.action !== null && c.target !== null && ["rest", "loiter", "chat"].includes(c.phase) && c.phaseTime >= c.dwell && (c.routine === null || c.routineAge >= c.routine.duration)) finish(c);
       return;
     }
     // A carried cup may be sipped once, well inside a stroll (never on the way to work).
@@ -510,7 +593,13 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
       if (c.resumeTime >= 0.7) c.resumeTime = null;
     }
     const travelStep = dt * rate;
-    const journey = sampleJourney(c.travelTime + travelStep, { distance: c.path.length, speed: c.intent === "return-work" ? WORK_SPEED : c.intent === "activity" ? STROLL_SPEED : SPEED, dwell: 0, ramp: 0.7, turn: TURN });
+    // A trip across several slots should finish before the emptied floor folds.
+    // Strolls retain their usual cadence. Gait and contacts use distance travelled.
+    // Leave time for standing, corner turns and facing the peer within the 12s approach.
+    const speed = c.intent === "activity" ? STROLL_SPEED
+      : c.intent === "handoff" ? handoffSpeed(c.path.length)
+      : Math.max(c.intent === "return-work" ? WORK_SPEED : SPEED, c.path.length / 18);
+    const journey = sampleJourney(c.travelTime + travelStep, { distance: c.path.length, speed, dwell: 0, ramp: 0.7, turn: TURN });
     const at = pointAt(c.path, journey.position);
     const nextDirection = Math.abs(at.dx) > 0.1 ? Math.sign(at.dx) : c.direction;
     if (nextDirection !== c.direction) {
@@ -574,9 +663,13 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
       c.fromSit = c.sit;
       c.phase = "settle";
       c.phaseTime = 0;
-      c.targetSit = c.intent === "return-work" ? 0.55 : c.action === "rest" || c.intent === "return-wait" ? 1 : 0;
+      const cushion = c.action === "rest" || c.intent === "return-wait" || (c.intent === "return-rest" && homeOf(c).kind === "rest");
+      const desk = c.intent === "return-work" || (c.intent === "return-rest" && c.target?.kind === "desk");
+      c.targetSit = desk ? 0.55 : cushion ? 1 : 0;
       // Back at the desk, it turns to the laptop before sitting down; on a bench it faces the room's front.
-      const facing = c.intent === "return-work" ? workDirection(homeOf(c)) : c.intent === "return-wait" ? 1 : c.direction;
+      const facing = desk ? workDirection(homeOf(c))
+        : c.intent === "return-wait" ? homeOf(c).direction ?? 1
+        : c.intent === "return-rest" ? 1 : c.target?.direction ?? c.direction;
       if (c.direction !== facing) {
         c.toDirection = facing;
         c.afterTurn = "settle";
@@ -586,11 +679,14 @@ export function createColleagueMotion({ colleagues, finished, shownRows }: Motio
   }
 
   /** A free strolling place, away from everyone else, for a resting colleague with no rest seat. */
-  function standingSpot(c: Colleague, spots: Places): Place | null {
+  function standingSpot(c: Colleague, spots: Places, entering = false): Place | null {
     const others = [...colleagues.values()].filter((other) => other !== c && other.room === "work");
     const free = spots.wander.filter((p) => others.every((other) => distance(p, other) > 100 && (other.target === null || distance(p, other.target) > 100)));
+    // An arriving worker approaches the chair from the nearest aisle. A distant
+    // stroll point can send it head-on into the departing sitter's route.
+    if (entering) return free.sort((a, b) => distance(c, a) - distance(c, b))[0] ?? null;
     return free.length === 0 ? null : free[Math.floor(seedUnit(c.id, "standing") * free.length)]!;
   }
 
-  return { homeOf, deskPlace, benchPlace, basePhase, resetRoutine, clearPlan, finish, startTravel, face, alignWork, enterRoutine, plannerOf, doorPlace, pathFor, advancePortal, planExit, advance, standingSpot };
+  return { homeOf, deskPlace, benchPlace, basePhase, resetRoutine, clearPlan, finish, startTravel, face, alignWork, enterRoutine, plannerOf, doorPlace, pathFor, advancePortal, planExit, followDoor, advance, standingSpot };
 }

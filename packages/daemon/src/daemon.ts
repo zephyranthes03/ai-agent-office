@@ -1,12 +1,11 @@
-// Wires the daemon: private folder and token, config, SQLite, the loopback API, the spool drain
-// (before the first tick), 5 s ticks, the log scans for usage and limits, and retention cleanup. `startDaemon` resolves once the API is
-// listening, `daemon.json` is written and the spool left from before has been ingested.
+// Wire storage, listeners and background work. Resolve after initial spool recovery.
 import { createHash } from "node:crypto";
 import { readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { localDay, refreshIntervalS } from "@agent-office/core";
+import type { StandardEvent } from "@agent-office/core";
 import { createDesktop, createPlatform } from "@agent-office/platform";
 import pkg from "../package.json" with { type: "json" };
 import { readAgentFiles } from "./agent-files.ts";
@@ -14,11 +13,13 @@ import { appLink, defaultClaudeAppDir } from "./app-links.ts";
 import { AttentionTracker } from "./attention.ts";
 import { BoardRecord } from "./board.ts";
 import type { Attention } from "./attention.ts";
-import { loadConfig, loadPricingOverrides, saveSettingsPatch, sceneSettings } from "./config.ts";
+import { localBriefReader } from "./briefs.ts";
+import { loadConfig } from "./config.ts";
 import { drainSpool } from "./drain.ts";
-import { createLog, ensureToken, officeHome, pathsFor, prepareFolders, privacyProblems, writeAtomic } from "./files.ts";
+import { createLog, ensureToken, logFailure, officeHome, pathsFor, prepareFolders, writeAtomic } from "./files.ts";
 import type { Paths } from "./files.ts";
 import { Ingestor } from "./ingest.ts";
+import { scheduleForScreen } from "./schedule.ts";
 import { codexThreads } from "./codex-threads.ts";
 import type { ControlsState } from "./controls.ts";
 import { wireControls } from "./controls-wiring.ts";
@@ -28,12 +29,14 @@ import { wireViewer } from "./viewer-wiring.ts";
 import { hookWarning } from "./launcher.ts";
 import { checkLiveness } from "./liveness.ts";
 import { bindViewer, listen } from "./listen.ts";
+import { wireMcp } from "./mcp-wiring.ts";
 import { Notes } from "./notes.ts";
 import { Notifier } from "./notifier.ts";
 import { SessionOpener } from "./open.ts";
 import type { Notification } from "./notifier.ts";
 import { createApi } from "./server.ts";
-import type { Warnings } from "./server.ts";
+import type { Api, Warnings } from "./server.ts";
+import { updateLiveSettings } from "./settings-wiring.ts";
 import { TranscriptWatch } from "./transcript-watch.ts";
 import { UiAuth } from "./ui-auth.ts";
 import { notificationForViewer } from "./viewer.ts";
@@ -64,10 +67,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
   const now = options.now ?? Date.now;
   const paths = pathsFor(options.home ?? officeHome());
   prepareFolders(paths);
-  const problems = privacyProblems(paths);
-  if (problems.length > 0) throw new Error(`refusing to start: ${problems.join("; ")}`);
   const token = ensureToken(paths.token);
   const log = createLog(paths);
+  const guarded = (name: string, work: () => void) => () => {
+    try {
+      work();
+    } catch (error) {
+      logFailure(log, name, error);
+    }
+  };
   const validators = createValidators();
   const config = loadConfig(paths.config, validators);
   if (config.problem) log(`config_defaults ${config.problem}`);
@@ -81,12 +89,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
   }
 
   const startedAt = new Date(now()).toISOString();
-  let broadcast: (events: import("@agent-office/core").StandardEvent[]) => void = () => undefined;
+  let broadcast: (events: StandardEvent[]) => void = () => undefined;
   let broadcastAttention: (list: Attention) => void = () => undefined;
   let broadcastNotification: (notification: Notification) => void = () => undefined;
   let broadcastControls: (state: ControlsState) => void = () => undefined;
   let warnings: Warnings = { hooks: null };
   const homes = options.agentHomes ?? agentHomes();
+  const readBriefs = localBriefReader(homes, log);
   // The attention list is judged from the snapshots and the history rows each commit writes; it is
   // published when it changes, after a commit or on a tick (a turn running long changes no state).
   // Codex threads the app runs for itself: hook-reported, but absent from Codex's own thread list
@@ -100,13 +109,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
   // again when it becomes due. Nothing is notified before `notifier.baseline` (end of start-up).
   const notifier = new Notifier(config.notify);
   // The owner's nicknames, descriptions and flags; they name notifications and pick rest alerts.
-  const notes = new Notes(store, now);
+  const notes = new Notes(store, now, () => config.notify.screenShare);
   let dueTimer: NodeJS.Timeout | null = null;
   // Notifications go to the desktop app (unless its channel is off), to the viewer's devices and to
   // their web push; with neither, nothing is decided.
   const notify = () => {
     if (!config.desktopNotifications && viewer === null) return;
-    let byId: Map<string, import("@agent-office/core").StandardEvent> | null = null;
+    let byId: Map<string, StandardEvent> | null = null;
     const sessionOf = (id: string) => (byId ??= new Map(ingestor.sessions().map((event) => [event.session, event]))).get(id);
     const { notifications, dueMs } = notifier.step(attention.latest(), sessionOf, now(), (id) => notes.get(id), taskOf);
     for (const notification of notifications) broadcastNotification(notification);
@@ -114,13 +123,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
     dueTimer = dueMs === null ? null : setTimeout(guardedNotify, Math.max(0, dueMs - now()));
   };
   // A due wait re-reads the list (and publishes it when it changed) before deciding.
-  const guardedNotify = () => {
-    try {
-      publishAttention();
-    } catch (error) {
-      log(`notify_failed ${(error as Error).name}`);
-    }
-  };
+  const guardedNotify = guarded("notify", () => publishAttention());
   const publishAttention = () => {
     const list = attention.changed();
     if (list !== null) broadcastAttention(list);
@@ -136,14 +139,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
     onCommit: ({ sessions, replayed }) => {
       attention.invalidate(replayed ? "all" : sessions);
       // The commit is stored: a failure here is logged and must not fail the request that caused it.
-      try {
-        publishAttention();
-      } catch (error) {
-        log(`attention_failed ${(error as Error).name} ${(error as NodeJS.ErrnoException).code ?? ""}`.trim());
-      }
+      guarded("attention", publishAttention)();
       // A signal arrived: a standing "hooks are not delivered" warning may be over.
       if (warnings.hooks !== null) guarded("hooks", checkHooks)();
       guarded("controls", () => controls.publish())();
+      guarded("channels", () => {
+        const current = JSON.stringify(ingestor.mcpServers());
+        if (current === lastServers) return;
+        lastServers = current;
+        broadcastChannels();
+      })();
       // A Codex session seen for the first time may be a scheduled task's run: the scheduler is read
       // at once (and again every pass, as the run row may come after the first hook).
       const snapshots = ingestor.snapshots();
@@ -156,17 +161,19 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
     readTurnMeta: (path) => readCodexTurnMeta(homes, path),
   });
   const board = new BoardRecord(store, { timeZone: config.usageTimeZone, dayStartsAt: config.dayStartsAt, monthlyTarget: config.board.monthly_target });
-  const usage = new UsageCollector({ store, homes, now, log, timeZone: config.usageTimeZone, dayStartsAt: config.dayStartsAt, eventsDays: config.eventsDays, dailyDays: config.usageDailyDays, overrides: loadPricingOverrides(paths.home, config.pricingOverridesFile ?? "custom-pricing.json", log) });
+  const usage = new UsageCollector({ store, homes, now, log, timeZone: config.usageTimeZone, dayStartsAt: config.dayStartsAt, eventsDays: config.eventsDays, dailyDays: config.usageDailyDays });
   // "Open session": one open per session at a time, and a minute's hold after a resume.
   const desktop = options.desktop ?? createDesktop(join(paths.home, "open"));
   const opener = new SessionOpener({
     snapshots: () => ingestor.snapshots(),
     infoOf: (id) => ingestor.infoOf(id),
+    allowedUrlSchemes: config.allowedUrlSchemes,
+    trustedOpenHosts: () => config.trustedOpenHosts,
+    screenShare: () => config.notify.screenShare,
+    briefLink: (session, briefId) => ingestor.briefLink(session, briefId),
     isInternal: (id) => internalThreads.has(id),
     appLink: (agent, launcher, session) => appLink(agent, launcher, session, options.claudeAppDir ?? defaultClaudeAppDir()),
-    desktop,
-    now,
-    log,
+    desktop, now, log,
   });
   // Liveness of the agent processes behind the sessions (process_scan), every 30 s; a session whose
   // process a control is stopping is left to the control, so its end is never taken for a loss.
@@ -180,9 +187,22 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
   // Lifecycle controls (controls-wiring.ts).
   const controls = wireControls({ options, paths, homes, store, ingestor, desktop, platform, now, log, recheck: () => guarded("liveness", liveness)(), onChange: (state) => broadcastControls(state), tasks: (agent) => scheduleTracker.current().tasks.filter((task) => task.agent === agent) });
   const uiRoot = options.uiRoot ?? fileURLToPath(new URL("../../ui/dist/", import.meta.url));
+  let lastServers = JSON.stringify(ingestor.mcpServers());
+  const broadcastChannels = () => {
+    guarded("local_channels", () => api.broadcastChannels())();
+    guarded("viewer_channels", () => viewer?.broadcastChannels())();
+  };
+  const mcp = wireMcp({
+    options, store, config, log, ingestor, usage, now, attention: () => attention.current(), schedule: () => scheduleTracker.current(),
+    changed: () => api.broadcastSettings(settings()), channelsChanged: broadcastChannels,
+  });
+  const { settings, channels } = mcp;
   // The read-only viewer listener (viewer-wiring.ts), only when an address was given on the command line.
-  const { viewerAddress, viewerUrl, push, access, viewer } = wireViewer({ options, store, ingestor, attention, notes, config, uiRoot, now, log });
-  const api = createApi({
+  const { viewerAddress, viewerUrl, push, access, viewer } = wireViewer({
+    options, store, ingestor, attention: () => attention.current(), notes, config, uiRoot, now, log, channels,
+    schedule: () => scheduleForScreen(scheduleTracker.current(), config.notify.screenShare, config.viewerDetail),
+  });
+  const api: Api = createApi({
     token,
     ingestor,
     usage,
@@ -192,31 +212,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
     log,
     ui: new UiAuth(now),
     uiRoot,
-    openSession: (id) => opener.open(id),
-    viewer: viewerUrl === null || access === null ? null : { url: viewerUrl, access },
+    openSession: (id, briefId) => opener.open(id, briefId),
+    mcp: mcp.local, connectors: mcp.route, channels,
+    viewer: viewerUrl === null ? null : { url: viewerUrl, access },
     notes,
-    settings: () => sceneSettings(config),
-    updateSettings(patch) {
-      const saved = saveSettingsPatch(paths.config, patch, validators);
-      if (!saved.ok) return { status: 500, error: saved.code };
-      const { language, cast, notificationSound, notify, labelsShow, needsYouGlow, wanderAfterS, awayAfterS, problem } = saved.config;
-      const awayChanged = awayAfterS !== config.awayAfterS;
-      Object.assign(config, { language, cast, notificationSound, labelsShow, needsYouGlow, wanderAfterS, awayAfterS, problem });
-      config.notify = { ...config.notify, ready: notify.ready };
-      notifier.setReady(notify.ready);
-      attention.setAwayAfterS(awayAfterS);
-      const settings = sceneSettings(config);
-      api.broadcastSettings(settings);
-      viewer?.broadcastSettings(settings);
-      if (awayChanged) {
-        try {
-          publishAttention();
-        } catch (error) {
-          log(`attention_failed ${(error as Error).name} ${(error as NodeJS.ErrnoException).code ?? ""}`.trim());
-        }
-      }
-      return { settings };
-    },
+    settings,
+    updateSettings: (patch) => updateLiveSettings(patch, {
+      path: paths.config, validators, config, settings, notifier, attention, publishAttention, ingestor, readBriefs, api, viewer, guarded,
+    }),
     warnings: () => {
       checkHooks();
       return warnings;
@@ -244,31 +247,28 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
   };
   broadcastNotification = (notification) => {
     if (config.desktopNotifications) api.broadcastNotification(notification);
-    viewer?.broadcastNotification(notification);
+    const remote = config.viewerDetail === "status" ? ingestor.maskConnector(notification) : notification;
+    viewer?.broadcastNotification(remote);
     // The devices that turned on web push get it at the viewer's detail level, in the owner's language.
-    if (push !== null) void push.send({ notice: notificationForViewer(notification, config.viewerDetail), language: config.language }, createHash("sha256").update(notification.session).digest("base64url").slice(0, 32));
+    if (push !== null) void push.send({ notice: notificationForViewer(remote, config.viewerDetail, config.notify.screenShare), language: config.language }, createHash("sha256").update(notification.session).digest("base64url").slice(0, 32));
   };
 
   let port: number;
   try {
+    await mcp.start();
     port = await listen(api.server, options.port ?? config.port);
+    writeAtomic(paths.daemonJson, `${JSON.stringify({ schema_version: 1, port, pid: process.pid, version: pkg.version, started_at: startedAt })}\n`);
   } catch (error) {
+    controls.close();
+    await Promise.all([mcp.close(), viewer?.shutdown(), api.shutdown()]);
     store.close();
     throw error;
   }
-  writeAtomic(paths.daemonJson, `${JSON.stringify({ schema_version: 1, port, pid: process.pid, version: pkg.version, started_at: startedAt })}\n`);
 
   // The viewer's address may not be up yet (a network that joins later): a failed bind is logged and
   // tried again, and never stops the daemon.
   const stopViewerRetry = viewer === null || viewerAddress === null ? () => undefined : bindViewer(viewer.server, viewerAddress, options.viewerRetryMs ?? 30_000, log);
 
-  const guarded = (name: string, work: () => void) => () => {
-    try {
-      work();
-    } catch (error) {
-      log(`${name}_failed ${(error as Error).name} ${(error as NodeJS.ErrnoException).code ?? ""}`.trim());
-    }
-  };
   // The schedulers' pass: the sessions their runs opened are shown as scheduled and named for the
   // task; a changed schedule (and the needs-you list, for a missed occurrence) is published.
   const scheduleChecked = new Set<string>();
@@ -277,6 +277,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
     ingestor.setScheduled(new Map([...result.links].map(([id, task]) => [id, task.name])));
     if (!result.changed) return;
     api.broadcastSchedule(result.schedule);
+    viewer?.broadcastSchedule();
     publishAttention();
   };
   // Hooks that do not reach the daemon (a Node upgrade took the launcher's Node, 2026-10-31): the
@@ -292,6 +293,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
   const graceMs = options.drainGraceMs ?? 2500;
   const drain = () => drainSpool(paths.spool, { ingestor, log, nowMs: now(), graceMs });
   const cleanup = () => {
+    access.pruneExpired();
     store.cleanup(now(), config.historyDays, (cutoff) => board.rollup(cutoff));
     board.noteMonth(now());
     usage.rollup();
@@ -301,6 +303,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
     removeOldQuarantine(paths.spool, now(), QUARANTINE_DAYS);
   };
   const tick = () => {
+    access.pruneExpired();
+    ingestor.decisions.sweep();
     ingestor.tick();
     publishAttention();
   };
@@ -358,6 +362,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
       internal: internalThreads,
       now,
     });
+    ingestor.refreshBriefs(readBriefs);
     checkSchedule();
   };
   guarded("agent_files", agentFiles)();
@@ -371,7 +376,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
 
   let closed = false;
   return {
-    port,
+    port, mcp: mcp.address(),
     viewer: viewerUrl === null || viewerAddress === null ? null : { url: viewerUrl, plain: viewerAddress.plain },
     paths,
     config,
@@ -391,8 +396,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<DaemonHa
       if (dueTimer !== null) clearTimeout(dueTimer);
       if (scanTimer !== null) clearTimeout(scanTimer);
       stopViewerRetry();
+      await mcp.close();
       await viewer?.shutdown();
       await api.shutdown();
+      ingestor.decisions.clearAll();
       store.close();
       try {
         const info = JSON.parse(readFileSync(paths.daemonJson, "utf8")) as { pid?: number };

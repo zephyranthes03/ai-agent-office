@@ -12,12 +12,32 @@
 // time), and the daemon was reading the source without a gap from before that time until now. A gap (the daemon was down, or the source could not be
 // read) leaves it "unsure" instead; a later run clears either. The app's own `next_run_at` is the
 // only source of the next time: the rule is never evaluated here.
+import { createHash } from "node:crypto";
 import type { AutomationsRead } from "./schedule-source.ts";
 import type { ScheduledTaskRow, Store } from "./store.ts";
 
 import type { Schedule, ScheduledRun, ScheduledTask, ScheduledThread, ScheduleSource, Unsure } from "@agent-office/core";
 export type { Schedule, ScheduledRun, ScheduledTask, ScheduledThread, ScheduleSource, Unsure };
 export const NO_SCHEDULE: Schedule = { sources: [], tasks: [] };
+
+/** A native id can be a name or a path. Hide it wherever the task name is hidden. */
+export const maskTaskKey = (screenShare: boolean, viewer?: "status" | "targets" | "full") => screenShare || (viewer !== undefined && viewer !== "full");
+export const screenTaskKey = (key: string) => `task:${createHash("sha256").update(key).digest("hex").slice(0, 24)}`;
+
+export function scheduleForScreen(schedule: Schedule, screenShare: boolean, viewer?: "status" | "targets" | "full"): Schedule {
+  const mask = maskTaskKey(screenShare, viewer);
+  if (!mask && viewer === undefined) return schedule;
+  return {
+    sources: schedule.sources,
+    tasks: schedule.tasks.map((task) => ({
+      ...task,
+      key: mask ? screenTaskKey(task.key) : task.key,
+      name: mask ? null : task.name,
+      project: screenShare ? null : task.project,
+      cwd: screenShare || viewer !== undefined ? null : task.cwd,
+    })),
+  };
+}
 
 /** A run recorded this close before its occurrence still counts for it (the app may write the row a moment early). */
 const RUN_SLACK_MS = 60_000;

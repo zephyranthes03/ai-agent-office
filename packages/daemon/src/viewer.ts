@@ -12,17 +12,23 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { isIPv4, isIPv6 } from "node:net";
-import type { StandardEvent } from "@agent-office/core";
+import type { ChannelsStatus, StandardEvent, ViewerDetail } from "@agent-office/core";
+import { channelsForScreen } from "./mcp-activity.ts";
+import { maskTaskKey } from "./schedule.ts";
+import type { Schedule } from "./schedule.ts";
+import { attentionForScreen } from "./attention.ts";
 import type { Attention } from "./attention.ts";
-import type { SceneSettings } from "./config.ts";
+import { publicSpecies, screenSpaces, type SceneSettings } from "./config.ts";
+import { logFailure } from "./files.ts";
 import type { Notes } from "./notes.ts";
+import { notificationForScreen } from "./notifier.ts";
 import type { Notification } from "./notifier.ts";
 import { checkSubscription } from "./push.ts";
 import { createStreams, decodeSegment, readBody, send, sendBodyError, serveUiFile, sseEvent } from "./http.ts";
 import type { Store } from "./store.ts";
 
 export const VIEWER_DEFAULT_PORT = 47650;
-export type ViewerDetail = "status" | "targets" | "full";
+export type { ViewerDetail };
 /** `plain`: a LAN address, where traffic is not encrypted (a warning, not a refusal). */
 export type ViewerAddress = { host: string; port: number; plain: boolean };
 
@@ -96,8 +102,26 @@ export class ViewerAccess {
     this.revoked = revoked;
     for (const device of store.viewerDevices()) {
       this.byDigest.set(device.token_sha256, device.id);
-      this.seen.set(device.id, Date.parse(device.last_seen_at ?? device.created_at));
     }
+    this.pruneExpired();
+  }
+
+  /** A stream or push delivery alone is not activity. Database touches are throttled, so
+   * a more recent authenticated request may still be known only in memory. */
+  pruneExpired(): void {
+    const cutoff = this.now() - DEVICE_IDLE_MS;
+    for (const device of this.store.viewerDevices()) {
+      const persisted = Date.parse(device.last_seen_at ?? device.created_at);
+      const last = Math.max(this.seen.get(device.id) ?? persisted, persisted);
+      if (!Number.isFinite(last) || last < cutoff) this.revoke(device.id);
+      else this.seen.set(device.id, last);
+    }
+  }
+
+  /** Close expired streams before a broadcast between ticks. Avoid a database scan per frame. */
+  beforeBroadcast(): void {
+    const cutoff = this.now() - DEVICE_IDLE_MS;
+    for (const last of this.seen.values()) if (last < cutoff) return this.pruneExpired();
   }
 
   pairCode(): { code: string; expiresInS: number } {
@@ -141,8 +165,8 @@ export class ViewerAccess {
     if (id === undefined) return null;
     const now = this.now();
     if (now - (this.seen.get(id) ?? now) > DEVICE_IDLE_MS) {
-      this.revoke(id);
-      return null;
+      this.pruneExpired();
+      if (!this.seen.has(id)) return null;
     }
     this.seen.set(id, now);
     if (now - (this.touched.get(id) ?? 0) >= TOUCH_EVERY_MS) {
@@ -153,6 +177,7 @@ export class ViewerAccess {
   }
 
   devices(): DeviceListing[] {
+    this.pruneExpired();
     return this.store.viewerDevices().map(({ id, name, created_at, last_seen_at }) => ({ id, name, created_at, last_seen_at }));
   }
 
@@ -167,6 +192,7 @@ export class ViewerAccess {
   }
 
   private sweep(): void {
+    this.pruneExpired();
     const now = this.now();
     for (const [code, expires] of this.codes) if (expires <= now) this.codes.delete(code);
     for (const [address, record] of this.failures) if (record.count === 0 && record.lockedUntil <= now) this.failures.delete(address);
@@ -175,9 +201,13 @@ export class ViewerAccess {
 
 /** A session as a viewer may see it: never the working folder; the wait's target from `targets`, the tool detail and the title at `full`. */
 export function sessionForViewer(event: StandardEvent, level: ViewerDetail): StandardEvent {
-  const { title, ...rest } = event;
+  const { title, briefs, ...rest } = event;
+  const visible = level === "full" ? briefs?.filter((brief) => brief.source === "explicit").map((brief) => ({
+    ...brief, open_url: null, task: brief.task ? { ...brief.task, cwd: null } : null,
+  })) : undefined;
   return {
     ...rest,
+    ...(visible?.length ? { briefs: visible } : {}),
     ...(level === "full" && title !== undefined ? { title } : {}),
     cwd: null,
     detail: level === "full" ? event.detail : null,
@@ -185,12 +215,16 @@ export function sessionForViewer(event: StandardEvent, level: ViewerDetail): Sta
   };
 }
 
-export function notificationForViewer(notification: Notification, level: ViewerDetail): Notification {
-  return { ...notification, target: level === "status" ? null : notification.target };
+export function notificationForViewer(notification: Notification, level: ViewerDetail, screenShare: boolean): Notification {
+  return { ...notificationForScreen(notification, maskTaskKey(screenShare, level)), target: level === "status" ? null : notification.target };
 }
 
 /** Routes of the main API that change something: the viewer answers 405, never 404, so it is clear they exist elsewhere. */
-const MAIN_WRITES = [/^\/v1\/settings$/, /^\/v1\/services\/[^/]+\/controls\/[^/]+$/, /^\/v1\/hook\/[^/]+$/, /^\/v1\/events$/, /^\/v1\/ui\/(launch|session)$/, /^\/v1\/sessions\/[^/]+\/(open|note|dismiss)$/, /^\/v1\/sessions\/[^/]+\/controls\/[^/]+$/, /^\/v1\/controls(\/start)?$/, /^\/v1\/viewer\//];
+const MAIN_WRITES = [
+  /^\/v1\/settings$/, /^\/v1\/services\/[^/]+\/controls\/[^/]+$/, /^\/v1\/hook\/[^/]+$/, /^\/v1\/events$/,
+  /^\/v1\/mcp(?:\/|$)/, /^\/v1\/sessions\/[^/]+\/briefs\/(dismiss|decide)$/, /^\/v1\/ui\/(launch|session)$/,
+  /^\/v1\/sessions\/[^/]+\/(open|note|dismiss)$/, /^\/v1\/sessions\/[^/]+\/controls\/[^/]+$/, /^\/v1\/controls(\/start)?$/, /^\/v1\/viewer\//,
+];
 
 export type ViewerDeps = {
   address: ViewerAddress;
@@ -200,7 +234,10 @@ export type ViewerDeps = {
   uiRoot: string;
   access: ViewerAccess;
   sessions: () => StandardEvent[];
+  maskConnector: (event: StandardEvent) => StandardEvent;
   attention: () => Attention;
+  schedule: () => Schedule;
+  channels: () => ChannelsStatus;
   /** What the owner can run on the computer to continue a session (no folder), or "unknown". */
   resume: (id: string) => string | null | "unknown";
   /** This machine's name, shown so a phone says which computer to go to. */
@@ -213,8 +250,22 @@ export type ViewerDeps = {
   push: { publicKey: () => string; subscribed: (device: string) => boolean; put: (device: string, target: { endpoint: string; p256dh: string; auth: string }) => void; remove: (device: string) => void };
 };
 
+function viewerSettings(settings: SceneSettings, level: ViewerDetail): SceneSettings {
+  const safe = { ...settings };
+  if (level === "status") safe.species = publicSpecies(settings.species);
+  safe.spaces = screenSpaces(settings.spaces, settings.screen_share_mode, level);
+  delete safe.trusted_open_hosts;
+  delete safe.allowed_url_schemes;
+  delete safe.agent_names;
+  return safe;
+}
+
 export function createViewerApi(deps: ViewerDeps) {
   const streams = createStreams<string>();
+  const broadcast = (frame: string) => {
+    deps.access.beforeBroadcast();
+    streams.send(frame);
+  };
   const server: Server = createHttpServer({ requestTimeout: 5000, headersTimeout: 5000, connectionsCheckingInterval: 1000, keepAliveTimeout: 5000 });
   // A flood of connections from the network must not use up the descriptors the daemon needs for its
   // database and the main API.
@@ -222,6 +273,14 @@ export function createViewerApi(deps: ViewerDeps) {
   const own = hostHeader(deps.address).toLowerCase();
   const hosts = new Set([own, ...(deps.hostName === null ? [] : [deps.hostName, `${deps.hostName}:443`])]);
   const origins = new Set([`http://${own}`, ...(deps.hostName === null ? [] : [`https://${deps.hostName}`])]);
+
+  const session = (event: StandardEvent) => sessionForViewer(deps.level === "status" ? deps.maskConnector(event) : event, deps.level);
+  const sessions = () => deps.sessions().map(session);
+  const screenShare = () => deps.settings().screen_share_mode;
+  const channels = () => channelsForScreen(deps.channels(), { screenShare: screenShare(), viewerDetail: deps.level });
+  const channelFrame = () => sseEvent("channels", channels());
+  const attention = (list = deps.attention()) => attentionForScreen(list, maskTaskKey(screenShare(), deps.level));
+  const screenLists = () => sseEvent("sessions", sessions()) + sseEvent("attention", attention()) + sseEvent("notes", deps.notes.forViewer(deps.level === "full")) + sseEvent("settings", viewerSettings(deps.settings(), deps.level)) + sseEvent("schedule", deps.schedule());
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!hosts.has((req.headers.host ?? "").toLowerCase())) return send(res, 403, { error: "host_not_allowed" });
@@ -256,13 +315,16 @@ export function createViewerApi(deps: ViewerDeps) {
       if ("status" in body) return sendBodyError(res, body);
       const target = checkSubscription(body.value);
       if ("problem" in target) return send(res, 400, { error: `subscription_${target.problem}` });
+      // Revocation can race the body read. Never restore a revoked device's subscription.
+      if (deps.access.check(req.headers.authorization) !== device) return send(res, 401, { error: "unauthorized" });
       deps.push.put(device, target);
       return send(res, 200, { subscribed: true });
     }
     if (method !== "GET") return send(res, 405, { error: "method_not_allowed" });
     if (path === "/v1/health") return send(res, 200, { version: deps.version, machine: deps.machine, detail: deps.level });
-    if (path === "/v1/sessions") return send(res, 200, { sessions: deps.sessions().map((event) => sessionForViewer(event, deps.level)) });
-    if (path === "/v1/attention") return send(res, 200, deps.attention());
+    if (path === "/v1/sessions") return send(res, 200, { sessions: sessions() });
+    if (path === "/v1/attention") return send(res, 200, attention());
+    if (path === "/v1/channels") return send(res, 200, channels());
     if (path === "/v1/notes") return send(res, 200, { notes: deps.notes.forViewer(deps.level === "full") });
     const resume = /^\/v1\/sessions\/([^/]+)\/resume$/.exec(path);
     if (resume) {
@@ -273,16 +335,15 @@ export function createViewerApi(deps: ViewerDeps) {
       return command === "unknown" ? send(res, 404, { error: "not_found" }) : send(res, 200, { command });
     }
     if (path === "/v1/stream") {
-      const sessions = deps.sessions().map((event) => sessionForViewer(event, deps.level));
       // One device cannot take every stream slot from the others.
-      return streams.open(req, res, device, sseEvent("sessions", sessions) + sseEvent("attention", deps.attention()) + sseEvent("notes", deps.notes.forViewer(deps.level === "full")) + sseEvent("settings", deps.settings()), 4);
+      return streams.open(req, res, device, screenLists() + channelFrame(), 4);
     }
     return send(res, 404, { error: "not_found" });
   }
 
   server.on("request", (req: IncomingMessage, res: ServerResponse) => {
     handle(req, res).catch((error: unknown) => {
-      deps.log(`viewer_request_failed ${(error as Error).name}`);
+      logFailure(deps.log, "viewer_request", error);
       if (!res.headersSent) send(res, 500, { error: "internal" });
       else res.destroy();
     });
@@ -290,20 +351,29 @@ export function createViewerApi(deps: ViewerDeps) {
 
   return {
     server,
+    refreshScreens(): void {
+      broadcast(channelFrame() + screenLists());
+    },
+    broadcastChannels(): void {
+      broadcast(channelFrame());
+    },
+    broadcastSchedule(): void {
+      broadcast(sseEvent("schedule", deps.schedule()));
+    },
     broadcast(events: StandardEvent[]): void {
-      for (const event of events) streams.send(sseEvent("session", sessionForViewer(event, deps.level)));
+      for (const event of events) broadcast(sseEvent("session", session(event)));
     },
     broadcastAttention(list: Attention): void {
-      streams.send(sseEvent("attention", list));
+      broadcast(sseEvent("attention", attention(list)));
     },
     broadcastNotification(notification: Notification): void {
-      streams.send(sseEvent("notification", notificationForViewer(notification, deps.level)));
+      broadcast(sseEvent("notification", notificationForViewer(notification, deps.level, screenShare())));
     },
     broadcastNotes(): void {
-      streams.send(sseEvent("notes", deps.notes.forViewer(deps.level === "full")));
+      broadcast(sseEvent("notes", deps.notes.forViewer(deps.level === "full")));
     },
     broadcastSettings(settings: SceneSettings): void {
-      streams.send(sseEvent("settings", settings));
+      broadcast(sseEvent("settings", viewerSettings(settings, deps.level)));
     },
     /** Ends a revoked device's streams. */
     drop(device: string): void {

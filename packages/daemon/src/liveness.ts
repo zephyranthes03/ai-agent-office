@@ -16,6 +16,8 @@ import type { SessionInfo } from "./store.ts";
  * null when nothing tells.
  */
 export function launcherOf(command: string, terminal: Record<string, unknown> | null): Launcher | null {
+  if (/\/Claude Duet\.app\//.test(command)) return "duet-app";
+  if (/\/Muse\.app\//.test(command)) return "muse-app";
   if (/\/Application Support\/Claude\/|\/Claude\.app\//.test(command)) return "claude-app";
   if (/\/(ChatGPT|Codex)\.app\//.test(command)) return "codex-app";
   if (/\/\.vscode(-insiders)?\/extensions\/|\/Visual Studio Code[^/]*\.app\//.test(command) || terminal?.["TERM_PROGRAM"] === "vscode") return "vscode";

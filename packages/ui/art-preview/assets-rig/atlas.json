@@ -3,7 +3,7 @@
   "coordinateSystem": "source pixels",
   "purpose": "Private flow-design prototype cutout rigs; not a character-pack schema manifest.",
   "cropPolicy": "Rects contain the connected alpha>=16 component plus 8 source pixels of padding. Original PNG bytes are preserved. Runtime drawImage source cropping is intended.",
-  "pivotPolicy": "Frame pivots are normalized crop coordinates. Torso joints are normalized torso crop coordinates. Suggested widths and joints are unverified assembly starting points; scene rendering owns tuning.",
+  "pivotPolicy": "Frame pivots are normalized crop coordinates. Torso joints are normalized torso crop coordinates. Suggested widths are in character units. The renderer applies the pose relative to these joints.",
   "drawOrder": [
     "farLeg",
     "farArm",
@@ -28,10 +28,10 @@
             "height": 329
           },
           "pivot": {
-            "x": 0.4604,
-            "y": 0.9
+            "x": 0.457,
+            "y": 0.847
           },
-          "suggestedWidth": 68,
+          "suggestedWidth": 67,
           "solidBounds": {
             "x": 74,
             "y": 141,
@@ -145,7 +145,7 @@
       "joints": {
         "head": {
           "x": 0.63,
-          "y": 0.12
+          "y": 0.158
         },
         "nearArm": {
           "x": 0.43,
@@ -184,10 +184,10 @@
             "height": 410
           },
           "pivot": {
-            "x": 0.5067,
-            "y": 0.9
+            "x": 0.506,
+            "y": 0.875
           },
-          "suggestedWidth": 70,
+          "suggestedWidth": 68,
           "solidBounds": {
             "x": 72,
             "y": 92,
@@ -300,8 +300,8 @@
       },
       "joints": {
         "head": {
-          "x": 0.5886463414634147,
-          "y": 0.11
+          "x": 0.635,
+          "y": 0.151
         },
         "nearArm": {
           "x": 0.405,

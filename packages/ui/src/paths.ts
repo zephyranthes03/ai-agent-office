@@ -5,7 +5,7 @@
 // waiting room with its rows) has its own planner; no path crosses between rooms — a colleague walks
 // to a door, and the scene carries it to the other room's door. Pure geometry in room units; no
 // clocks and no session state.
-import { footprints, geometry, roomAt, waitingGeometry, waitingRoom, waitingSurface, walkingFloor, workSurface } from "./space.ts";
+import { depthScale, footprints, geometry, roomAt, ROW1_SCALE, waitingGeometry, waitingRoom, waitingSurface, walkingFloor, workSurface } from "./space.ts";
 import type { Footprint, RoomName } from "./space.ts";
 
 export type Point = { x: number; y: number };
@@ -117,23 +117,42 @@ export function waitingPlannerFor(rows: number): Planner {
 }
 
 function createPlanner(room: RoomName, level: number, floor: Point[], obstacles: Footprint[]): Planner {
-  const floorEdges = edges(floor.map(scaled));
+  const scaleAt = (y: number) => room === "work" ? depthScale(y) : 1;
   const floorPolygon = floor.map(scaled);
+  const floorEdges = edges(floorPolygon);
+  // At the open left side of the VIP steps, the tail can project past the
+  // lip. Keep both feet on the wood and the full silhouette clear of all props.
+  const foot = (p: Point) => ({ x: p.x * BODY.rx / BODY.ry, y: p.y });
+  const lip = room === "work" ? floorPolygon[0] : null;
+  const onFloor = (u: Point, v: Point, radius: number) => inside(u, floorPolygon) && inside(v, floorPolygon) &&
+    floorEdges.every(([c, d]) => segmentGap(u, v, c, d) >= radius - EPS ||
+      ((c === lip || d === lip) && segmentGap(foot(u), foot(v), foot(c), foot(d)) >= radius - EPS));
   const shapes = obstacles.map((o) => corners(o).map(scaled));
-  const onFloor = (u: Point, v: Point) => inside(u, floorPolygon) && inside(v, floorPolygon) && floorEdges.every(([c, d]) => segmentGap(u, v, c, d) >= 1 - EPS);
-  const offFurniture = (u: Point, v: Point, ignored: ReadonlySet<number>) => shapes.every((poly, i) => ignored.has(i) || (!inside(u, poly) && !inside(v, poly) && edges(poly).every(([c, d]) => segmentGap(u, v, c, d) >= 1 - EPS)));
+  const outlines = shapes.map(edges);
+  // A large Bento grid has many desks. Only run the exact ellipse test
+  // when the swept segment's bounds overlap this footprint.
+  const offFurniture = (u: Point, v: Point, ignored: ReadonlySet<number>, radius: number) => {
+    const left = Math.min(u.x, v.x) - radius, right = Math.max(u.x, v.x) + radius;
+    const top = Math.min(u.y, v.y) - radius, bottom = Math.max(u.y, v.y) + radius;
+    return shapes.every((poly, i) => poly[0]!.x > right || poly[2]!.x < left || poly[0]!.y > bottom || poly[2]!.y < top ||
+      ignored.has(i) || (!inside(u, poly) && !inside(v, poly) && outlines[i]!.every(([c, d]) => segmentGap(u, v, c, d) >= radius - EPS)));
+  };
   const clearWith = (a: Point, b: Point, ignored: ReadonlySet<number> = new Set(), ignoreFloor = false) => {
     const u = scaled(a);
     const v = scaled(b);
-    return (ignoreFloor || onFloor(u, v)) && offFurniture(u, v, ignored);
+    // Depth is monotone, so the nearer endpoint bounds the whole segment.
+    const radius = scaleAt(Math.max(a.y, b.y));
+    return (ignoreFloor || onFloor(u, v, radius)) && offFurniture(u, v, ignored, radius);
   };
   const clear = (a: Point, b: Point) => clearWith(a, b);
   const isFree = (p: Point) => clear(p, p);
   // Way points: every footprint's corners grown by the body, and the floor's corners moved inwards.
   const nodes: Point[] = [];
-  for (const o of obstacles)
-    for (const x of [o.x - BODY.rx - 1, o.x + o.width + BODY.rx + 1])
-      for (const y of [o.y - BODY.ry - 1, o.y + o.height + BODY.ry + 1]) if (isFree({ x, y })) nodes.push({ x, y });
+  for (const o of obstacles) {
+    const radius = scaleAt(o.y + o.height + BODY.ry * ROW1_SCALE + 1);
+    for (const x of [o.x - BODY.rx * radius - 1, o.x + o.width + BODY.rx * radius + 1])
+      for (const y of [o.y - BODY.ry * radius - 1, o.y + o.height + BODY.ry * radius + 1]) if (isFree({ x, y })) nodes.push({ x, y });
+  }
   const cx = floor.reduce((sum, p) => sum + p.x, 0) / floor.length;
   const cy = floor.reduce((sum, p) => sum + p.y, 0) / floor.length;
   for (const p of floor)
@@ -155,13 +174,19 @@ function createPlanner(room: RoomName, level: number, floor: Point[], obstacles:
       break;
     }
   }
-  const links = nodes.map((a) => nodes.map((b, j) => (a !== b && clear(a, b) ? j : -1)).filter((j) => j >= 0));
+  const links: number[][] = nodes.map(() => []);
+  for (const [i, a] of nodes.entries()) for (let j = i + 1; j < nodes.length; j++) {
+    if (!clear(a, nodes[j]!)) continue;
+    links[i]!.push(j);
+    links[j]!.push(i);
+  }
 
   /** What a start or end inside a footprint, or off the floor, may ignore on its first or last leg. */
   const escape = (p: Point) => {
     const u = scaled(p);
-    const ignored = new Set(shapes.flatMap((poly, i) => (inside(u, poly) || edges(poly).some(([c, d]) => pointSegment(u, c, d) < 1 - EPS) ? [i] : [])));
-    return { ignored, ignoreFloor: !onFloor(u, u) };
+    const radius = scaleAt(p.y);
+    const ignored = new Set(shapes.flatMap((poly, i) => (inside(u, poly) || outlines[i]!.some(([c, d]) => pointSegment(u, c, d) < radius - EPS) ? [i] : [])));
+    return { ignored, ignoreFloor: !onFloor(u, u, radius) };
   };
 
   function route(from: Point, to: Point): Path | null {

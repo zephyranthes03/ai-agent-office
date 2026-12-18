@@ -3,14 +3,14 @@
 // what waits in the spool, and recent hook errors. `--drift` also parses the user's own agent logs
 // with the same strategies and reports how much still parses and which keys are new: counts and key
 // names, never content. Exit code 1 when something is broken, 0 otherwise (warnings included).
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { parseRollout, parseTranscriptUsage, transcriptMeta } from "@agent-office/adapters";
 import { claudeTranscripts, codexRollouts, FALLBACK_MARKER, launcherPath, launcherTargets, MISSING_MARKER, pathsFor, privacyProblems, readTail } from "@agent-office/daemon";
 import type { FoundFile } from "@agent-office/daemon";
 import { hookStatus } from "./install.ts";
 import type { InstallContext } from "./install.ts";
-import { findDaemon, query } from "./transport.ts";
+import { findDaemon, query, readPrivateOrRegularText } from "./transport.ts";
 import type { Reply } from "./transport.ts";
 
 export type DoctorContext = Pick<InstallContext, "env" | "userHome" | "officeHome" | "nodeVersion" | "platform" | "out" | "now">;
@@ -22,7 +22,52 @@ const DAY_MS = 86_400_000;
 const DRIFT_TAIL = 1024 * 1024;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
-const linesOf = (file: string): string[] => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
+/** Only complete lines in active files. readTail opens O_RDONLY | O_NOFOLLOW | O_NONBLOCK,
+ * checks the descriptor is a regular file, and bounds the read even if the file grows.
+ * Allow room for the last append past the hook's 5 MiB / 1 MiB rotation thresholds. */
+function* linesOf(dir: string, name: "spool" | "hook log", checks: Check[]): Generator<string> {
+  const limit = (name === "spool" ? 6 : 2) * 1024 * 1024;
+  let files: string[];
+  try {
+    const folder = lstatSync(dir, { throwIfNoEntry: false });
+    if (!folder) return;
+    if (!folder.isDirectory()) {
+      checks.push({ status: "warn", name, detail: "not a regular directory, skipped" });
+      return;
+    }
+    files = name === "spool" ? readdirSync(dir).filter((file) => /^[a-z0-9][a-z0-9-]{0,63}\.jsonl(?:\.1)?$/.test(file)) : ["hook.log"];
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!code) throw error;
+    checks.push({ status: "warn", name, detail: `could not list directory (${code})` });
+    return;
+  }
+  const skipped = new Map<string, number>();
+  const skip = (code: string) => skipped.set(code, (skipped.get(code) ?? 0) + 1);
+  for (const file of files) {
+    try {
+      const path = join(dir, file);
+      const entry = lstatSync(path, { throwIfNoEntry: false });
+      if (!entry) continue;
+      if (!entry.isFile() || entry.size > limit) {
+        skip(entry.isFile() ? "EFBIG" : "ENOTREG");
+        continue;
+      }
+      const { text, size } = readTail(path, limit);
+      if (size > limit) {
+        skip("EFBIG");
+        continue;
+      }
+      for (const [line] of text.matchAll(/[^\n]+/g)) yield line;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!code) throw error;
+      // The daemon can move the file after we list it.
+      if (code !== "ENOENT") skip(code);
+    }
+  }
+  if (skipped.size) checks.push({ status: "warn", name, detail: `incomplete check${unreadableFiles(skipped)}` });
+}
 
 function nodeTooOld(version: string): boolean {
   const [major = 0, minor = 0] = version.split(".").map(Number);
@@ -31,10 +76,12 @@ function nodeTooOld(version: string): boolean {
 
 async function setupChecks(ctx: DoctorContext): Promise<Check[]> {
   const checks: Check[] = [];
-  const paths = pathsFor(ctx.officeHome);
+  const paths = pathsFor(resolve(ctx.officeHome));
   checks.push(nodeTooOld(ctx.nodeVersion) ? { status: "FAIL", name: "node", detail: `Node ${ctx.nodeVersion}; the hook program and daemon need 22.18 or later` } : { status: "ok", name: "node", detail: `Node ${ctx.nodeVersion}` });
 
-  if (!existsSync(paths.home)) checks.push({ status: "warn", name: "office", detail: `${paths.home} does not exist yet; the daemon creates it on first start` });
+  const home = lstatSync(paths.home, { throwIfNoEntry: false });
+  if (!home) checks.push({ status: "warn", name: "office", detail: `${paths.home} does not exist yet; the daemon creates it on first start` });
+  else if (!home.isDirectory()) checks.push({ status: "FAIL", name: "office", detail: home.isSymbolicLink() ? `refusing symbolic link at ${paths.home}` : `${paths.home} is not a directory` });
   else {
     const problems = privacyProblems(paths, ctx.platform);
     checks.push(...(problems.length > 0 ? problems.map((problem) => ({ status: "FAIL" as const, name: "office", detail: problem })) : [{ status: "ok" as const, name: "office", detail: `${paths.home} is private` }]));
@@ -76,27 +123,39 @@ async function setupChecks(ctx: DoctorContext): Promise<Check[]> {
     else checks.push({ status: "ok", name: agent, detail: `hooks installed in ${status.path}${agent === "codex" ? " (Codex runs them once trusted with /hooks)" : ""}${seen}` });
   }
 
-  if (existsSync(launcher)) {
-    const { node, entry } = launcherTargets(readFileSync(launcher, "utf8"));
+  // Recheck after the daemon queries, before descending into bin, logs or spool.
+  if (home && !home.isDirectory()) return checks;
+  const current = lstatSync(paths.home, { throwIfNoEntry: false });
+  if (current && !current.isDirectory()) {
+    checks.push({ status: "FAIL", name: "office", detail: `${paths.home} changed during the check` });
+    return checks;
+  }
+  const script = current ? readPrivateOrRegularText(launcher) : { problem: "ENOENT" };
+  if (typeof script === "string") {
+    const { node, entry } = launcherTargets(script);
     const missing = [node, entry].filter((path): path is string => path !== null && !existsSync(path));
-    const marker = join(paths.logs, MISSING_MARKER);
-    const fallback = join(paths.logs, FALLBACK_MARKER);
+    const logs = lstatSync(paths.logs, { throwIfNoEntry: false });
+    const marker = logs?.isDirectory() && lstatSync(join(paths.logs, MISSING_MARKER), { throwIfNoEntry: false });
+    const fallback = logs?.isDirectory() && lstatSync(join(paths.logs, FALLBACK_MARKER), { throwIfNoEntry: false });
     if (node === null || entry === null) checks.push({ status: "warn", name: "launcher", detail: `${launcher} is not one this installer wrote` });
     else if (missing.length > 0) checks.push({ status: "FAIL", name: "launcher", detail: `${launcher} runs ${missing.join(" and ")}, which no longer exist${missing.includes(node) ? " (a Node upgrade?)" : ""}; run install-hooks again` });
     else checks.push({ status: "ok", name: "launcher", detail: `${launcher} runs ${node} ${entry}` });
-    if (existsSync(marker)) checks.push({ status: missing.length > 0 ? "FAIL" : "warn", name: "launcher", detail: `hooks found the launcher's target missing, last at ${statSync(marker).mtime.toISOString()}${missing.length > 0 ? "" : " (fixed since?)"}` });
+    if (marker && marker.isFile()) checks.push({ status: missing.length > 0 ? "FAIL" : "warn", name: "launcher", detail: `hooks found the launcher's target missing, last at ${marker.mtime.toISOString()}${missing.length > 0 ? "" : " (fixed since?)"}` });
     // The fallback kept the hooks going, but a Node from the agent's PATH is nothing to rely on.
-    if (existsSync(fallback)) checks.push({ status: "warn", name: "launcher", detail: `hooks ran with a Node from the agent's PATH, last at ${statSync(fallback).mtime.toISOString()}; run install-hooks again to fix the Node${missing.length > 0 ? "" : " (done since?)"}` });
-  } else if (anyInstalled) checks.push({ status: "FAIL", name: "launcher", detail: `${launcher} is missing but hooks point at it; run install-hooks again` });
+    if (fallback && fallback.isFile()) checks.push({ status: "warn", name: "launcher", detail: `hooks ran with a Node from the agent's PATH, last at ${fallback.mtime.toISOString()}; run install-hooks again to fix the Node${missing.length > 0 ? "" : " (done since?)"}` });
+  } else if (script.problem !== "ENOENT") checks.push({ status: "FAIL", name: "launcher", detail: `could not read ${launcher} (${script.problem})` });
+  else if (anyInstalled) checks.push({ status: "FAIL", name: "launcher", detail: `${launcher} is missing but hooks point at it; run install-hooks again` });
 
-  const spooled = existsSync(paths.spool) ? readdirSync(paths.spool).filter((name) => name.includes(".jsonl")).reduce((sum, name) => sum + linesOf(join(paths.spool, name)).length, 0) : 0;
+  if (!current) return checks;
+  let spooled = 0;
+  for (const line of linesOf(paths.spool, "spool", checks)) if (line) spooled++;
   if (spooled > 0) checks.push({ status: "info", name: "spool", detail: `${spooled} event(s) wait for the daemon in ${paths.spool}` });
 
   const since = new Date(ctx.now() - DAY_MS).toISOString();
   const errors = new Map<string, number>();
-  for (const line of linesOf(join(paths.logs, "hook.log"))) {
-    const [at = "", code = "unknown"] = line.split(" ");
-    if (at >= since) errors.set(code, (errors.get(code) ?? 0) + 1);
+  for (const line of linesOf(paths.logs, "hook log", checks)) {
+    const [at = "", code = "unknown"] = line.split(" ", 2);
+    if (at >= since && IDENTIFIER.test(code)) errors.set(code, (errors.get(code) ?? 0) + 1);
   }
   if (errors.size > 0) checks.push({ status: "warn", name: "hook log", detail: `in the last day: ${[...errors].map(([code, n]) => `${code} ×${n}`).join(", ")}` });
   return checks;

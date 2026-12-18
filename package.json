@@ -2,7 +2,7 @@
   "name": "agent-office",
   "version": "0.0.0",
   "private": true,
-  "description": "AI Agent Office — local idle-game office for AI coding agents: attention notifications, usage, schedules and service status. Metadata only, nothing leaves the machine.",
+  "description": "AI Agent Office — local idle-game office for AI coding agents and remote assistants: attention notifications, opt-in briefs, usage, schedules and service status.",
   "license": "MIT",
   "type": "module",
   "engines": {

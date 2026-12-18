@@ -4,9 +4,9 @@
 // allowlisted keys only. Results go to `usage_samples` and
 // `rate_limits`; `usage_daily` keeps days past the samples' retention.
 import { codexSamples, parseRollout, parseTranscriptUsage } from "@agent-office/adapters";
-import type { CodexCursor } from "@agent-office/adapters";
-import { addDays, BUNDLED_PRICING, dayStart, estimateCostUsd, localDay } from "@agent-office/core";
-import type { LimitsResponse, PricingOverrides, UsageResponse } from "@agent-office/core";
+import type { CodexCursor, CodexLimitRecord } from "@agent-office/adapters";
+import { addDays, dayStart, localDay } from "@agent-office/core";
+import type { LimitsResponse, UsageResponse } from "@agent-office/core";
 import { claudeTranscripts, codexRollouts, readForward, readHead, readTail, SESSION_FILE_ID, TAIL_BYTES } from "./log-files.ts";
 import type { AgentHomes, ForwardRead, FoundFile, Unlisted } from "./log-files.ts";
 import type { Store } from "./store.ts";
@@ -36,12 +36,16 @@ export type UsageOptions = {
   eventsDays: number;
   /** Days `usage_daily` keeps (storage.retention_days.usage_daily); default 400. */
   dailyDays?: number;
-  /** User price overrides from `custom-pricing.json`; null or omitted uses the bundled table alone. */
-  overrides?: PricingOverrides | null;
 };
 
-/** Where a file was read up to: its size and modification time then, and for forward reads the next byte. */
-type FileCursor = { mtimeMs: number; size: number; offset?: number; cut?: boolean; capped?: boolean };
+/** A skipped prefix or line stays partial. A capped forward read also has bytes waiting for the next scan. */
+type FileCursor = { mtimeMs: number; size: number; offset?: number; cut?: boolean; capped?: boolean; partial?: boolean };
+
+// Before the partial flag, a larger file could have lost a prefix. readTail includes one
+// boundary byte. Use this fallback even during startup roll-up, before either scanner runs.
+const FULL_TAIL_SIZE = TAIL_BYTES + 1;
+const INCOMPLETE_FILE = `(coalesce(json_extract(c.value_json, '$.partial'), json_extract(c.value_json, '$.size') > ${FULL_TAIL_SIZE}, 0)
+  OR coalesce(json_extract(c.value_json, '$.capped'), 0))`;
 
 /** The roll-up's state in `meta`: the samples start at `since` (epoch ms), where the final days end; the zone of the last roll-up. */
 type RollupState = { since: number; timeZone: string; dayStartsAt: string };
@@ -77,6 +81,12 @@ export class UsageCollector {
 
   private setFileCursor(file: string, cursor: FileCursor): void {
     this.setCursor(`file:${file}`, new Date(cursor.mtimeMs).toISOString(), cursor);
+  }
+
+  /** All samples for a path share one cursor. Check before saving the replacement's own samples. */
+  private keepPartial(file: string, previous: FileCursor | null, continuing = false): boolean {
+    const priorGap = previous !== null && (previous.partial ?? previous.size > FULL_TAIL_SIZE);
+    return priorGap && (continuing || this.db.prepare("SELECT 1 FROM usage_samples WHERE source_file = ? LIMIT 1").get(file) !== undefined);
   }
 
   private rollupState(): RollupState | null {
@@ -126,7 +136,7 @@ export class UsageCollector {
 
   /**
    * Codex rollouts modified in the last 7 days, newest first (§2.1); a file whose size and
-   * modification time did not change since the last read is not opened.
+   * modification time did not change is skipped after its first scan that captures every limit ID.
    */
   private scanCodex(result: ScanResult, since: number | null): void {
     const recent = this.options.now() - CODEX_RECENT_DAYS * DAY_MS;
@@ -135,7 +145,7 @@ export class UsageCollector {
       .sort((a, b) => b.mtimeMs - a.mtimeMs);
     for (const { file, mtimeMs, size } of files) {
       const previous = this.fileCursor(file);
-      if (previous?.mtimeMs === mtimeMs && previous.size === size) continue;
+      if (previous?.mtimeMs === mtimeMs && previous.size === size && previous.partial !== undefined) continue;
       const outcome = this.readFile(() => {
         const tail = readTail(file, TAIL_BYTES);
         return { tail, head: tail.fromStart ? "" : readHead(file) };
@@ -143,11 +153,19 @@ export class UsageCollector {
       if ("unreadable" in outcome) continue;
       const { tail, head } = outcome.read;
       result.files++;
+      if (!tail.fromStart) result.partial++;
       const log = parseRollout(head + tail.text);
       result.badLines += log.badLines;
+      // Compare instants, even for out-of-order lines or timestamps with different offsets.
+      const latestById = new Map<string, CodexLimitRecord>();
+      for (const limit of log.limits) {
+        const latest = latestById.get(limit.limit_id);
+        if (!latest || Date.parse(limit.at) >= Date.parse(latest.at)) latestById.set(limit.limit_id, limit);
+      }
       // A rollout names one thread (its session_meta); the file name ends with the same id.
       const threadId = log.threadId ?? /-([0-9a-f-]{36})\.jsonl$/.exec(file)?.[1] ?? null;
       this.options.store.transaction(() => {
+        const partial = !tail.fromStart || this.keepPartial(file, previous);
         if (threadId !== null) {
           const stored = this.cursor(`codex:${threadId}`);
           const { samples, cursor, anomalies } = codexSamples(threadId, log.tokens, stored ? (stored.value as CodexCursor) : null);
@@ -155,15 +173,16 @@ export class UsageCollector {
           result.samples += this.saveSamples(samples.map((s) => ({ ...s, agent: "codex", session: threadId, model: s.model ?? null, file })), result, since);
           if (cursor !== null) this.setCursor(`codex:${threadId}`, cursor.at, cursor);
         }
-        // The newest observation of the file is the one that counts (§2.1); older ones are not stored.
-        const latest = log.limits.at(-1);
-        if (latest !== undefined) {
+        if (latestById.size > 0) {
           const insert = this.db.prepare(`INSERT OR IGNORE INTO rate_limits (provider, limit_id, observed_at, window, window_minutes, used_percent, resets_at, plan_type, limit_name, credits_balance, reached, source_file)
             VALUES ('codex', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-          for (const w of latest.windows) insert.run(latest.limit_id, latest.at, w.window, w.window_minutes, w.used_percent, w.resets_at, latest.plan_type, latest.limit_name, latest.credits_balance, latest.reached, file);
-          result.limits++;
+          for (const latest of latestById.values()) {
+            const at = new Date(latest.at).toISOString();
+            for (const w of latest.windows) insert.run(latest.limit_id, at, w.window, w.window_minutes, w.used_percent, w.resets_at, latest.plan_type, latest.limit_name, latest.credits_balance, latest.reached, file);
+            result.limits++;
+          }
         }
-        this.setFileCursor(file, { mtimeMs: tail.mtimeMs, size: tail.size });
+        this.setFileCursor(file, { mtimeMs: tail.mtimeMs, size: tail.size, partial });
       });
     }
   }
@@ -210,13 +229,14 @@ export class UsageCollector {
       if ("unreadable" in outcome) continue;
       const read = outcome.read;
       result.files++;
-      // Tokens before the first read's tail are not counted (usage-and-cost.md §6, "≥ est.").
+      // Count tail reads separately from temporary forward-read backlogs.
       if (read.partial) result.partial++;
       const { records, badLines } = parseTranscriptUsage(read.text);
       result.badLines += badLines;
       this.options.store.transaction(() => {
+        const partial = read.partial || read.cut || this.keepPartial(file, previous, forward !== null);
         result.samples += this.saveSamples(records.map((r) => ({ key: r.key, agent: "claude-code", session: r.sessionId, at: r.at, model: r.model, in: r.in, out: r.out, cached_in: r.cached_in, cache_write_in: r.cache_write_in, reasoning_out: 0, file })), result, since);
-        this.setFileCursor(file, { mtimeMs: read.mtimeMs, size: read.size, offset: read.next, cut: read.cut, capped: read.capped });
+        this.setFileCursor(file, { mtimeMs: read.mtimeMs, size: read.size, offset: read.next, cut: read.cut, capped: read.capped, partial });
       });
     }
   }
@@ -244,14 +264,16 @@ export class UsageCollector {
     const range = untilMs === null ? "u.at >= ?" : "u.at >= ? AND u.at < ?";
     const bounds = [fromMs, ...(untilMs === null ? [] : [untilMs])].map((ms) => new Date(ms).toISOString());
     const rows = this.db
-      .prepare(`SELECT u.agent, u.at, u.model, u."in" AS input, u.out, u.cached_in, u.cache_write_in, u.reasoning_out, s.project
-        FROM usage_samples u LEFT JOIN sessions s ON s.session_id = u.session_id WHERE ${range}`)
-      .all(...bounds) as { agent: string; at: string; model: string | null; input: number; out: number; cached_in: number; cache_write_in: number; reasoning_out: number; project: string | null }[];
+      .prepare(`SELECT u.agent, u.at, u.model, u."in" AS input, u.out, u.cached_in, u.cache_write_in, u.reasoning_out, s.project, ${INCOMPLETE_FILE} AS incomplete
+        FROM usage_samples u LEFT JOIN sessions s ON s.session_id = u.session_id
+        LEFT JOIN usage_cursors c ON c.key = 'file:' || u.source_file WHERE ${range}`)
+      .all(...bounds) as { agent: string; at: string; model: string | null; input: number; out: number; cached_in: number; cache_write_in: number; reasoning_out: number; project: string | null; incomplete: number }[];
     const days = new Map<string, DailyRow>();
     for (const row of rows) {
       const day = localDay(row.at, this.options.timeZone, this.options.dayStartsAt);
       const key = JSON.stringify([day, row.agent, row.project ?? "", row.model ?? ""]);
-      const sum = days.get(key) ?? { day, agent: row.agent, project: row.project ?? "", model: row.model ?? "", in: 0, out: 0, cached_in: 0, cache_write_in: 0, reasoning_out: 0 };
+      const sum = days.get(key) ?? { day, agent: row.agent, project: row.project ?? "", model: row.model ?? "", in: 0, out: 0, cached_in: 0, cache_write_in: 0, reasoning_out: 0, complete: true };
+      if (row.incomplete) sum.complete = false;
       sum.in += row.input;
       sum.out += row.out;
       sum.cached_in += row.cached_in;
@@ -297,23 +319,23 @@ export class UsageCollector {
       if (since === null || cutoff > since) {
         const partial = this.partialDay(since);
         const insert = this.db.prepare(`INSERT INTO usage_daily (day, tz, agent, project, model, "in", out, cached_in, cache_write_in, reasoning_out, estimated_cost_usd, pricing_version, complete)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
           ON CONFLICT (day, tz, agent, project, model) DO UPDATE SET "in" = "in" + excluded."in", out = out + excluded.out, cached_in = cached_in + excluded.cached_in,
-            cache_write_in = cache_write_in + excluded.cache_write_in, reasoning_out = reasoning_out + excluded.reasoning_out, estimated_cost_usd = CASE WHEN usage_daily.estimated_cost_usd IS NULL OR excluded.estimated_cost_usd IS NULL THEN NULL ELSE usage_daily.estimated_cost_usd + excluded.estimated_cost_usd END, pricing_version = excluded.pricing_version, complete = MIN(complete, excluded.complete)`);
+            cache_write_in = cache_write_in + excluded.cache_write_in, reasoning_out = reasoning_out + excluded.reasoning_out,
+            estimated_cost_usd = NULL, pricing_version = NULL, complete = MIN(complete, excluded.complete)`);
         for (const r of this.dailyFromSamples(since ?? 0, cutoff).values()) {
-          const cost = estimateCostUsd({ ...r, model: r.model || null }, this.options.overrides);
-          insert.run(r.day, timeZone, r.agent, r.project, r.model, r.in, r.out, r.cached_in, r.cache_write_in, r.reasoning_out, cost, BUNDLED_PRICING.version, r.day === partial ? 0 : 1);
+          insert.run(r.day, timeZone, r.agent, r.project, r.model, r.in, r.out, r.cached_in, r.cache_write_in, r.reasoning_out, r.complete && r.day !== partial ? 1 : 0);
         }
         this.db.prepare("DELETE FROM usage_samples WHERE at < ?").run(new Date(cutoff).toISOString());
       }
       this.options.store.setMeta("usage_rollup", JSON.stringify({ since: Math.max(since ?? cutoff, cutoff), timeZone, dayStartsAt } satisfies RollupState));
       this.db.prepare("DELETE FROM usage_daily WHERE day < ?").run(this.day(now - dailyDays * DAY_MS));
       this.db.prepare("DELETE FROM rate_limits WHERE observed_at < ?").run(new Date(now - eventsDays * DAY_MS).toISOString());
-      // A file's cursor goes when the file has not changed for longer than both scans look back (7
-      // and 30 days); such a file is no longer read. A Codex thread's last total is kept at least 400
-      // days (longer when the roll-ups are): without it, a thread resumed later would count its whole
-      // history again on the day it resumed.
-      this.db.prepare("DELETE FROM usage_cursors WHERE key LIKE 'file:%' AND at < ?").run(new Date(now - FILE_CURSOR_DAYS * DAY_MS).toISOString());
+      // With long sample retention a gap marker may still be needed after scanning stops.
+      this.db.prepare(`DELETE FROM usage_cursors AS c WHERE key LIKE 'file:%' AND at < ?
+        AND NOT (${INCOMPLETE_FILE} AND key IN (SELECT 'file:' || source_file FROM usage_samples WHERE source_file IS NOT NULL))`)
+        .run(new Date(now - FILE_CURSOR_DAYS * DAY_MS).toISOString());
+      // Keep a thread's baseline so a resumed thread does not count its whole history again.
       this.db.prepare("DELETE FROM usage_cursors WHERE key LIKE 'codex:%' AND at < ?").run(new Date(now - Math.max(dailyDays, DAILY_DAYS) * DAY_MS).toISOString());
     });
   }
@@ -321,34 +343,31 @@ export class UsageCollector {
   /**
    * GET /v1/usage: tokens per local day, agent, project and model for the last `days` days, today
    * included: the roll-ups of final days plus the samples, which start where the roll-ups end, so
-   * nothing counts twice and every day is whole. `complete` is false for days rolled with another zone
-   * or day start, and for the day that change split. Costs come from the bundled table (and any user
-   * overrides), or `null` when the model is unknown ("no price", never 0).
+   * nothing counts twice. A partial file, a different zone or day start, or a split day makes
+   * the affected rows incomplete. When sharing, merge projects before sorting and serialisation.
    */
-  usage(days: number): UsageResponse {
-    const { timeZone, dayStartsAt, overrides } = this.options;
+  usage(days: number, screenShare = false): UsageResponse {
+    const { timeZone, dayStartsAt } = this.options;
     const firstDay = addDays(this.day(this.options.now()), -(days - 1));
     const since = this.rollupState()?.since ?? null;
     const partial = this.partialDay(since);
-    const merged = new Map<string, DailyRow & { complete: boolean }>();
-    const add = (row: DailyRow, complete: boolean) => {
-      const key = JSON.stringify([row.day, row.agent, row.project, row.model]);
+    const merged = new Map<string, DailyRow>();
+    const add = (row: DailyRow) => {
+      const project = screenShare ? "" : row.project;
+      const key = JSON.stringify([row.day, row.agent, project, row.model]);
       const sum = merged.get(key);
-      if (sum === undefined) merged.set(key, { ...row, complete });
-      else merged.set(key, { ...sum, in: sum.in + row.in, out: sum.out + row.out, cached_in: sum.cached_in + row.cached_in, cache_write_in: sum.cache_write_in + row.cache_write_in, reasoning_out: sum.reasoning_out + row.reasoning_out, complete: sum.complete && complete });
+      if (sum === undefined) merged.set(key, { ...row, project });
+      else merged.set(key, { ...sum, in: sum.in + row.in, out: sum.out + row.out, cached_in: sum.cached_in + row.cached_in, cache_write_in: sum.cache_write_in + row.cache_write_in, reasoning_out: sum.reasoning_out + row.reasoning_out, complete: sum.complete && row.complete });
     };
-    const rolled = this.db.prepare(`SELECT day, tz, agent, project, model, "in" AS input, out, cached_in, cache_write_in, reasoning_out, complete FROM usage_daily WHERE day >= ?`).all(firstDay) as (Omit<DailyRow, "in"> & { tz: string; input: number; complete: number })[];
-    for (const { input, tz, complete, ...rest } of rolled) add({ ...rest, in: input }, complete === 1 && tz === timeZone);
-    for (const row of this.dailyFromSamples(Math.max(since ?? 0, dayStart(firstDay, timeZone, dayStartsAt))).values()) add(row, row.day !== partial);
+    const rolled = this.db.prepare(`SELECT day, tz, agent, project, model, "in" AS input, out, cached_in, cache_write_in, reasoning_out, complete FROM usage_daily WHERE day >= ?`).all(firstDay) as (Omit<DailyRow, "in" | "complete"> & { tz: string; input: number; complete: number })[];
+    for (const { input, tz, complete, ...rest } of rolled) add({ ...rest, in: input, complete: complete === 1 && tz === timeZone });
+    for (const row of this.dailyFromSamples(Math.max(since ?? 0, dayStart(firstDay, timeZone, dayStartsAt))).values()) add({ ...row, complete: row.complete && row.day !== partial });
     const rows = [...merged.values()].sort((a, b) => a.day.localeCompare(b.day) || a.agent.localeCompare(b.agent) || a.project.localeCompare(b.project) || a.model.localeCompare(b.model));
     return {
       tz: timeZone,
       day_starts_at: dayStartsAt,
-      days: rows.map((row) => {
-        const model = row.model || null;
-        return { ...row, project: row.project || null, model, estimated_cost_usd: estimateCostUsd({ ...row, model }, overrides) };
-      }),
-      pricing: { version: BUNDLED_PRICING.version, source: overrides !== undefined && overrides !== null ? "custom" : "bundled" },
+      days: rows.map((row) => ({ ...row, project: row.project || null, model: row.model || null, estimated_cost_usd: null })),
+      pricing: null,
     };
   }
 
@@ -378,4 +397,4 @@ export class UsageCollector {
   }
 }
 
-type DailyRow = { day: string; agent: string; project: string; model: string; in: number; out: number; cached_in: number; cache_write_in: number; reasoning_out: number };
+type DailyRow = { day: string; agent: string; project: string; model: string; in: number; out: number; cached_in: number; cache_write_in: number; reasoning_out: number; complete: boolean };
